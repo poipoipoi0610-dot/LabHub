@@ -1,0 +1,17 @@
+/dist/
+/data/
+*.agent.json
+hub.json
+.DS_Store
+node_modules/
+/artifacts/
+xcuserdata/
+DerivedData/
+._*
+/config.json
+state.json
+*.tailscale.json
+*.names.json
+*.log
+.env
+.env.local

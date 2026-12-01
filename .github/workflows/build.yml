@@ -1,0 +1,75 @@
+name: Test and package LabHub
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: go test ./...
+      - run: go vet ./...
+      - if: runner.os == 'Linux'
+        run: go test -race ./...
+      - if: runner.os == 'Linux'
+        run: python3 scripts/test-install-service.py
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$pwd/scripts/install-service.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors) { $errors | Format-List; exit 1 }
+      - if: runner.os != 'Windows'
+        run: bash -n scripts/install-service.sh scripts/build-release.sh
+
+  release-packages:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: bash scripts/build-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: labhub-cross-platform-unsigned
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS-*.txt
+          if-no-files-found: error
+
+  macos-app:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Build the macOS application with Xcode
+        run: xcodebuild -project macos/LabHub.xcodeproj -scheme LabHub -configuration Release -destination 'generic/platform=macOS' build
+      - name: Test the native console
+        run: |
+          swiftc -parse-as-library macos/main.swift macos/Popover.swift macos/Console.swift tests/MacConsole.swift -o "$RUNNER_TEMP/test-console"
+          "$RUNNER_TEMP/test-console"
+      - run: bash macos/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LabHub-macOS-unnotarized
+          path: dist/LabHub-macOS.zip
+          if-no-files-found: error

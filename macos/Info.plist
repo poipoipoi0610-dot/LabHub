@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+    <key>CFBundleDisplayName</key><string>LabHub</string>
+    <key>CFBundleExecutable</key><string>LabHubBar</string>
+    <key>CFBundleIdentifier</key><string>app.labhub.menubar</string>
+    <key>CFBundleName</key><string>LabHub</string>
+    <key>CFBundleIconFile</key><string>LabHub.icns</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.3.2</string>
+    <key>CFBundleVersion</key><string>8</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <!-- Dynamic private IPs cannot be enumerated in ATS exceptions. main.swift
+         restricts plain HTTP to local/Tailscale addresses and rejects redirects. -->
+    <key>NSAppTransportSecurity</key>
+    <dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>连接你指定的局域网或 Tailscale LabHub 汇总端，查看设备状态。</string>
+</dict>
+</plist>

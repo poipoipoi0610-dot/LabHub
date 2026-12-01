@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0d1019">
+  <title>LabHub · 你的设备控制台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%238c81f8'/%3E%3Cpath d='M11 10v20h19v-5H17V10z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/tailscale.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳转到主要内容</a>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="主导航">
+      <a href="#overview" class="brand" aria-label="LabHub 首页"><span class="brand-mark" aria-hidden="true">L<span></span></span><span>LabHub<span class="brand-dot">.</span></span></a>
+      <div class="workspace"><span class="workspace-avatar">私</span><div><strong>我的工作空间</strong><small>PERSONAL WORKSPACE</small></div><span class="workspace-indicator" aria-hidden="true"></span></div>
+      <div class="nav-label">控制台</div>
+      <nav>
+        <button class="nav-item active" data-view="overview" aria-label="设备总览"><span data-icon="grid"></span><span>设备总览</span><span class="nav-count" id="device-count">0</span></button>
+        <button class="nav-item" data-view="alerts" aria-label="状态提醒"><span data-icon="bell"></span><span>状态提醒</span><span class="nav-count alert-count" id="alert-count" hidden>0</span></button>
+        <button class="nav-item" data-view="tailscale" aria-label="Tailscale 设备"><span data-icon="network"></span><span>Tailscale 设备</span></button>
+        <button class="nav-item" data-view="connect" aria-label="接入与设置"><span data-icon="link"></span><span>接入与设置</span></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="private-note"><div class="private-icon" data-icon="shield"></div><strong>设备在各处，数据在你手里。</strong><p>通过 Tailscale 或局域网连接，<br>让自己的机器彼此可见。</p><button class="text-button" data-view="connect">了解连接方式 <span aria-hidden="true">↗</span></button></div>
+        <div class="sidebar-footer"><span class="tiny-logo">L</span><span>LabHub <span id="app-version">v0.1.0</span></span><button id="logout-button" class="icon-button" title="退出登录" aria-label="退出登录" hidden><span data-icon="logout"></span></button></div>
+      </div>
+    </aside>
+    <div class="main-shell">
+      <header class="topbar"><div class="breadcrumb"><span>工作空间</span><span class="breadcrumb-slash">/</span><strong id="breadcrumb-view">设备总览</strong></div><div class="topbar-right"><span id="demo-badge" class="demo-badge" hidden>演示数据</span><span class="connection-state" id="connection-state"><span class="status-dot"></span><span>正在连接</span></span><span class="topbar-avatar" title="个人工作空间">我</span></div></header>
+      <main id="main" tabindex="-1">
+        <div id="error-banner" class="error-banner" role="status" hidden><span data-icon="warning"></span><span id="error-message"></span><button id="retry-button">重试</button></div>
+        <section id="overview-view" class="view">
+          <div class="page-heading"><div><div class="eyebrow">YOUR PERSONAL FLEET</div><h1>每台设备，都在掌握。</h1><p>显存、内存、硬盘与 IP，从随身的 Mac 到远端的服务器，一眼看清。</p></div><div class="heading-actions"><button class="button button-secondary" id="refresh-button"><span data-icon="refresh"></span><span>刷新</span></button><button class="button button-primary" data-view="connect"><span data-icon="plus"></span>接入设备</button></div></div>
+          <div class="stats-grid" id="stats-grid" aria-label="设备摘要"></div>
+          <div class="section-heading"><div class="section-title"><h2>我的设备</h2><span id="visible-count" class="muted-count">0 台</span></div><div class="updated-label"><span data-icon="clock"></span><span id="updated-label">等待首次同步</span></div></div>
+          <div class="device-toolbar"><div class="filter-tabs" role="group" aria-label="按系统筛选"><button class="filter-tab active" data-filter="all">全部设备</button><button class="filter-tab" data-filter="darwin">macOS</button><button class="filter-tab" data-filter="windows">Windows</button><button class="filter-tab" data-filter="linux">Linux</button></div><div class="toolbar-right"><label class="search-box"><span data-icon="search"></span><input type="search" id="device-search" placeholder="搜索设备…" aria-label="搜索设备名称或主机名"><kbd>/</kbd></label><div class="display-toggle" role="group" aria-label="展示方式"><button class="icon-button active" id="grid-button" aria-label="卡片视图" aria-pressed="true"><span data-icon="grid"></span></button><button class="icon-button" id="list-button" aria-label="列表视图" aria-pressed="false"><span data-icon="list"></span></button></div></div></div>
+          <div id="device-grid" class="device-grid" aria-live="polite"></div>
+          <div class="overview-note"><span data-icon="shield"></span><span>采集器只上报系统指标，不读取你的文件内容。</span><span class="note-divider">·</span><span id="refresh-note">每 5 秒同步一次</span></div>
+        </section>
+        <section id="alerts-view" class="view" hidden><div class="page-heading"><div><div class="eyebrow">STAY IN THE KNOW</div><h1>值得留意的变化。</h1><p>容量不足、设备离线和资源压力，都汇总在这里。</p></div><button class="button button-secondary" data-view="overview"><span data-icon="arrow-left"></span>返回总览</button></div><div id="alerts-list" class="alerts-list"></div><p class="view-footnote">提醒基于最近一次上报生成；离线设备的指标可能已经变化。当前版本在控制台内展示提醒。</p></section>
+        <section id="tailscale-view" class="view" hidden>
+          <div class="page-heading"><div><h1>Tailscale 设备</h1><p>勾选要监控的设备。Hub 会保存选择，并定期从这些设备读取指标。</p></div>
+            <button class="button button-secondary" id="ts-refresh" disabled><span data-icon="refresh"></span>刷新设备</button>
+          </div>
+          <div class="connection-policy ts-setup"><span data-icon="network"></span><div>
+            <h2>在被监控设备上启动采集器</h2>
+            <p>使用官方 Tailscale 客户端将 Hub 和设备连入同一网络，然后在设备上运行下方命令。采集器监听本机 Tailscale 地址的 TCP 7332 端口，默认每 15 秒采样一次。</p>
+            <div class="code-block"><button class="copy-button" data-copy="ts-command" aria-label="复制 Tailscale 采集器命令"><span data-icon="copy"></span></button><pre id="ts-command">./labhub collector</pre></div>
+          </div></div>
+          <form id="ts-form" class="ts-panel" aria-labelledby="ts-list-title">
+            <div class="ts-panel-heading"><div class="section-title"><h2 id="ts-list-title">设备列表</h2><span id="ts-count" class="muted-count"></span></div></div>
+            <p id="ts-permission" class="ts-message" hidden></p>
+            <p id="ts-discovery" class="ts-message ts-warning" role="status" hidden></p>
+            <p id="ts-error" class="ts-message ts-warning" role="alert" hidden></p>
+            <div id="ts-list"><p class="ts-empty">正在读取设备列表…</p></div>
+            <div class="ts-panel-footer"><span id="ts-selection" role="status"></span><button id="ts-save" type="submit" class="button button-primary" disabled>保存选择</button></div>
+          </form>
+        </section>
+        <section id="connect-view" class="view" hidden><div class="page-heading"><div><div class="eyebrow">A SMALL AGENT. A CONNECTED LAB.</div><h1>让设备加入你的视野。</h1><p>选一台常开的机器作为 Hub，其他设备只需运行轻量采集器。</p></div></div>
+          <div class="connection-policy ts-entry"><span data-icon="network"></span><div><h2>Tailscale 自动发现</h2><p>已使用 Tailscale 的设备可以直接勾选监控。</p></div><button class="button button-primary" data-view="tailscale">选择设备 <span data-icon="arrow-right"></span></button></div>
+          <h2 class="pairing-heading">通过配对主动上报</h2>
+          <div class="connection-diagram"><div class="diagram-devices"><span><span data-icon="laptop"></span>macOS</span><span><span data-icon="monitor"></span>Windows</span><span><span data-icon="server"></span>Linux</span></div><div class="diagram-line"><span>加密的 Tailscale 网络 / 局域网</span><div></div><small>设备主动上报 · 每台独立凭证</small></div><div class="diagram-hub"><span class="brand-mark small" aria-hidden="true">L<span></span></span><div><strong>你的 LabHub</strong><small>网页控制台 + Mac 菜单栏</small></div></div></div>
+          <div class="setup-grid"><article class="setup-panel"><div class="setup-step"><span>01</span><div><h2>启动你的 Hub</h2><p>在汇总机器上初始化，然后启动服务。</p></div></div><div class="code-block"><button class="copy-button" data-copy="hub-command" aria-label="复制 Hub 命令"><span data-icon="copy"></span></button><pre id="hub-command">labhub init --config hub.json
+labhub hub --config hub.json --listen 127.0.0.1:7331</pre></div><p class="setup-note">供其他设备连接时，把监听地址改为这台机器的 Tailscale IP，例如 <code>100.x.y.z:7331</code>，并按需要开放本机防火墙。</p></article><article class="setup-panel"><div class="setup-step"><span>02</span><div><h2>为每台设备创建凭证</h2><p>在 Hub 机器上执行，替换设备名称和访问地址。</p></div></div><div class="code-block"><button class="copy-button" data-copy="pair-command" aria-label="复制配对命令"><span data-icon="copy"></span></button><pre id="pair-command">labhub pair --config hub.json --id macbook --name "MacBook Pro" --url http://your-hub:7331 --out macbook.agent.json</pre></div><p class="setup-note">将生成的配置安全传到对应设备。每台设备使用不同的 ID 和凭证，不要公开配置文件。</p></article><article class="setup-panel"><div class="setup-step"><span>03</span><div><h2>运行设备采集器</h2><p>在对应设备上，用同系统、同架构的二进制启动。</p></div></div><div class="code-block"><button class="copy-button" data-copy="agent-command" aria-label="复制采集器命令"><span data-icon="copy"></span></button><pre id="agent-command">labhub agent --config macbook.agent.json</pre></div><p class="setup-note">Windows 使用 <code>.\labhub.exe</code>；macOS / Linux 使用 <code>./labhub</code>。首次上报后，设备会自动出现在总览。</p></article><article class="setup-panel menubar-panel"><div class="setup-step"><span data-icon="panel"></span><div><h2>抬眼，就是设备状态。</h2><p>macOS 原生菜单栏伴侣</p></div></div><div class="mini-menubar"><span>◧ LabHub</span><span>CPU <b>—</b></span><span>磁盘 <b>—</b></span><span>◷</span></div><p class="setup-note">Mac 菜单栏应用连接同一个 Hub。配置 Hub 地址和只读访问令牌，即可随时查看所有机器。</p><p class="setup-note">构建与安装步骤见项目中的 <code>macos/README.md</code>。此处为入口示意。</p></article></div>
+          <div class="connection-policy"><span data-icon="shield"></span><div><h3>优先使用私有网络</h3><p>Tailscale 会加密设备之间的传输。普通局域网的 HTTP 不加密，请只在可信网络内使用，或配置 HTTPS 反向代理。Hub 的访问令牌用于查看，使用配对方式的采集器凭证只能上报本机指标。</p></div></div>
+        </section>
+      </main>
+      <footer class="main-footer"><span>LabHub <span class="footer-dot">/</span> Your machines, in sync.</span><span>macOS · Windows · Linux</span></footer>
+    </div>
+  </div>
+  <dialog id="login-dialog" class="login-dialog"><form id="login-form"><span class="brand-mark" aria-hidden="true">L<span></span></span><div class="eyebrow">WELCOME TO YOUR LAB</div><h2>连接你的设备空间</h2><p>输入 Hub 的只读访问令牌，查看设备状态。</p><label for="viewer-token">访问令牌</label><input id="viewer-token" name="token" type="password" required autocomplete="off" placeholder="粘贴只读访问令牌"><p id="login-error" class="login-error" role="alert" hidden></p><button id="login-submit" class="button button-primary" type="submit">进入控制台 <span aria-hidden="true">→</span></button><p class="login-help">在 Hub 机器运行 <code>labhub token --config hub.json</code> 获取。令牌不会保存到浏览器本地存储。</p></form></dialog>
+  <dialog id="device-dialog" class="device-dialog" aria-labelledby="detail-title"><div id="device-detail"></div></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
