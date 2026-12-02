@@ -32,6 +32,7 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 wi
   cp "macos/$project/project.pbxproj" "$package/macos/$project/"
   cp "macos/$schemes/LabHub.xcscheme" "$package/macos/$schemes/"
   cp macos/Artwork/DrawIcon.swift macos/Artwork/LabHub.png macos/Artwork/LabHub-Dark.png "$package/macos/Artwork/"
+  cp macos/Artwork/MenuBarWave.svg "$package/macos/Artwork/"
   cp -R macos/LabHubIcon.icon "$package/macos/"
   cp -R macos/en.lproj macos/zh-Hans.lproj "$package/macos/"
   mkdir -p "$package/macos/DeviceIcons"

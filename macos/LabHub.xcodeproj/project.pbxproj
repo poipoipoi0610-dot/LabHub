@@ -15,6 +15,7 @@
 		B00000000000000000000014 /* LANDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000014 /* LANDevices.swift */; };
 		B00000000000000000000018 /* GettingStarted.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000018 /* GettingStarted.swift */; };
 		B00000000000000000000004 /* LabHub.icns in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000004 /* LabHub.icns */; };
+		B00000000000000000000019 /* MenuBarWave.svg in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000019 /* MenuBarWave.svg */; };
 		B00000000000000000000007 /* LabHub.png in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000007 /* LabHub.png */; };
 		B00000000000000000000008 /* LabHub-Dark.png in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000008 /* LabHub-Dark.png */; };
 		B00000000000000000000009 /* LabHubIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000009 /* LabHubIcon.icon */; };
@@ -32,6 +33,7 @@
 		F00000000000000000000014 /* LANDevices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LANDevices.swift; sourceTree = "<group>"; };
 		F00000000000000000000018 /* GettingStarted.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GettingStarted.swift; sourceTree = "<group>"; };
 		F00000000000000000000004 /* LabHub.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = LabHub.icns; sourceTree = "<group>"; };
+		F00000000000000000000019 /* MenuBarWave.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = MenuBarWave.svg; path = Artwork/MenuBarWave.svg; sourceTree = "<group>"; };
 		F00000000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F00000000000000000000006 /* LabHubBar.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LabHubBar.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F00000000000000000000007 /* LabHub.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "LabHubIcon.icon/Assets/LabHub.png"; sourceTree = "<group>"; };
@@ -66,6 +68,7 @@
 				F00000000000000000000015 /* InfoPlist.strings */,
 				F00000000000000000000005 /* Info.plist */,
 				F00000000000000000000004 /* LabHub.icns */,
+				F00000000000000000000019 /* MenuBarWave.svg */,
 				F00000000000000000000009 /* LabHubIcon.icon */,
 				F00000000000000000000007 /* LabHub.png */,
 				F00000000000000000000008 /* LabHub-Dark.png */,
@@ -122,6 +125,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B00000000000000000000004 /* LabHub.icns in Resources */,
+				B00000000000000000000019 /* MenuBarWave.svg in Resources */,
 				B00000000000000000000009 /* LabHubIcon.icon in Resources */,
 				B00000000000000000000010 /* DeviceIcons in Resources */,
 				B00000000000000000000015 /* InfoPlist.strings in Resources */,
@@ -181,7 +185,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = LabHubIcon;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 19;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				MARKETING_VERSION = 0.3.3;
@@ -199,7 +203,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = LabHubIcon;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 19;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				MARKETING_VERSION = 0.3.3;

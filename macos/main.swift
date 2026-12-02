@@ -495,6 +495,41 @@ private enum AppearanceMode: String, CaseIterable {
     }
 }
 
+enum MenuBarIcon {
+    static let wave: NSImage = {
+        let image = Bundle.main.url(forResource: "MenuBarWave", withExtension: "svg")
+            .flatMap { NSImage(contentsOf: $0) } ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: nil)!
+        image.isTemplate = true
+        return image
+    }()
+
+    static let unread = badged {
+        NSBezierPath(ovalIn: NSRect(x: 1.8, y: 1.8, width: 4.4, height: 4.4)).fill()
+    }
+
+    static let unavailable = badged {
+        let cross = NSBezierPath()
+        cross.lineWidth = 1.45
+        cross.lineCapStyle = .round
+        cross.move(to: NSPoint(x: 2.4, y: 2.3))
+        cross.line(to: NSPoint(x: 5.6, y: 5.5))
+        cross.move(to: NSPoint(x: 5.6, y: 2.3))
+        cross.line(to: NSPoint(x: 2.4, y: 5.5))
+        cross.stroke()
+    }
+
+    private static func badged(_ drawBadge: @escaping () -> Void) -> NSImage {
+        let image = NSImage(size: wave.size, flipped: true) { rect in
+            wave.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            NSColor.black.set()
+            drawBadge()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate {
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
@@ -712,22 +747,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
                             configured: hubURL != nil, refreshing: task != nil, connectionRevision: tailSelection.revision,
                             unreadAlerts: unread)
         guard let button = statusItem.button else { return }
-        let symbol: String
+        let image: NSImage
+        let status: String
         if hubURL == nil {
-            symbol = "server.rack"; button.title = " LabHub"
+            image = MenuBarIcon.wave
+            button.title = " LabHub"
+            status = L("尚未连接汇总端", "No Hub connected")
         } else if errorMessage == nil && receivedAt == nil {
-            symbol = "arrow.triangle.2.circlepath"; button.title = " …"
+            image = MenuBarIcon.wave
+            button.title = " …"
+            status = L("正在连接汇总端", "Connecting to Hub")
         } else if isStale {
-            symbol = "exclamationmark.icloud"; button.title = " —"
+            image = MenuBarIcon.unavailable
+            button.title = " —"
+            status = errorMessage ?? L("等待汇总端更新", "Waiting for a fresh Hub update")
         } else if let fleet = fleet {
             let online = fleet.devices.filter { $0.status == "online" }.count
-            symbol = unread.isEmpty ? "server.rack" : "exclamationmark.circle"
+            image = unread.isEmpty ? MenuBarIcon.wave : MenuBarIcon.unread
             button.title = fleet.demo ? L(" 演示 \(online)/\(fleet.devices.count)", " Demo \(online)/\(fleet.devices.count)") : " \(online)/\(fleet.devices.count)"
-        } else { symbol = "server.rack"; button.title = " …" }
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: L("LabHub 设备监控", "LabHub device monitor"))
-        button.image?.isTemplate = true
+            let count = L("\(online) / \(fleet.devices.count) 台设备在线", "\(online) of \(fleet.devices.count) devices online")
+            let alerts = unread.isEmpty ? "" : L(" · \(unread.count) 条未读提醒", " · \(unread.count) unread \(unread.count == 1 ? "alert" : "alerts")")
+            status = (fleet.demo ? L("演示 · ", "Demo · ") : "") + count + alerts
+        } else {
+            image = MenuBarIcon.wave
+            button.title = " …"
+            status = L("正在获取设备状态", "Loading device status")
+        }
+        button.image = image
         button.imagePosition = .imageLeading
-        button.toolTip = errorMessage ?? (isStale ? L("正在连接或数据已过期", "Connecting or waiting for fresh data") : unread.isEmpty ? L("LabHub · 查看设备状态", "LabHub · View device status") : L("LabHub · \(unread.count) 条未读提醒", "LabHub · \(unread.count) unread \(unread.count == 1 ? "alert" : "alerts")"))
+        button.toolTip = "LabHub · " + status
+        button.setAccessibilityLabel("LabHub · " + status)
     }
 
     private func info(_ title: String, into target: NSMenu? = nil) {
