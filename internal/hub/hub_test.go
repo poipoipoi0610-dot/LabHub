@@ -100,9 +100,20 @@ func TestDiskAvailableCapacityAndAlert(t *testing.T) {
 		if label == "" {
 			label = disk.Path
 		}
-		if len(device.Alerts) != 1 || device.Alerts[0].Message != label+" 剩余 9.50 GB（已用 98%）" {
+		if len(device.Alerts) != 1 || device.Alerts[0].Resource != disk.Path || device.Alerts[0].Message != label+" 剩余 9.50 GB（已用 98%）" {
 			t.Fatalf("unexpected alerts: %+v", device.Alerts)
 		}
+	}
+}
+
+func TestVRAMAlertIdentifiesGPU(t *testing.T) {
+	gpu := model.GPU{Name: "RTX", MemoryUsedKnown: true, MemoryUsed: 96, MemoryTotal: 100}
+	device := model.Device{Status: "online", Snapshot: &model.Snapshot{GPUs: []model.GPU{gpu, gpu}}}
+	both := alerts(device)
+	device.Snapshot.GPUs[0].MemoryUsed = 0
+	remaining := alerts(device)
+	if len(both) != 2 || len(remaining) != 1 || both[0].Resource != "0" || both[1].Resource != "1" || remaining[0].Resource != "1" {
+		t.Fatalf("GPU alert resources changed with usage: %v -> %v", both, remaining)
 	}
 }
 

@@ -1,33 +1,63 @@
 # LabHub
 
-把 Mac、Windows、Linux 设备的**显存、内存、硬盘剩余空间、IP**集中到一个看板。Mac 上的 LabHub 是独立应用，可从 Dock 打开完整控制台，也可从菜单栏快速查看设备。默认跟随系统外观，也可在「设置」中选择浅色或深色。在 Hub 本机的设备详情中可设置或恢复设备显示名称，离线设备同样支持。
+在一处查看 Mac、Windows 和 Linux 设备的显存、CPU、内存和磁盘空间。Mac 上可以打开独立控制台，或从菜单栏快速查看。先用一台电脑即可看到真实数据。
 
-任选一台常开电脑作为 Hub。在本机控制台勾选同一 Tailscale 网络中的设备，Hub 会定期读取这些设备的硬件指标。已有设备也可继续通过配对配置主动上报。
+[English quick start](docs/QUICKSTART.en.md)
 
-## 已实现
+## 第一次使用
 
-- 显存：NVIDIA；Linux AMD 可用驱动接口；Apple Silicon 显示统一内存容量，并明确标注 GPU 独占用量不可用。
-- 内存：使用量、总量和使用率。
-- 硬盘：可写存储卷的使用量、容量、剩余空间，容量告警。
-- IP：活动网卡 IPv4 / IPv6，包括 Tailscale 地址。
-- CPU、在线/离线状态、最近上报、可用温度传感器、约两小时的分钟粒度趋势。
-- 浏览器看板：搜索、系统筛选、设备详情、告警页、连接说明。
-- Mac 原生控制台和菜单栏面板；Windows 登录任务、Linux 用户服务、macOS LaunchAgent 后台运行脚本。
-- Tailscale 自动发现、监控选择持久化、设备离线和采集异常提示。主动上报模式使用独立设备令牌。Mac 菜单栏的查看令牌存入钥匙串。
+### 选对下载
 
-不包含训练任务管理、远程执行、文件读取、日志收集、推送通知或公网托管。
+Mac 用户可直接下载完整工具包，无需登录 GitHub。[下载 Mac 应用与快速启动工具](https://github.com/poipoipoi0610-dot/LabHub/releases/latest/download/LabHub-macOS.zip)
 
-## 快速开始
+| 系统 | 在发布页的 Assets 里选择 | 解压后使用 |
+| --- | --- | --- |
+| macOS 13+，Apple Silicon 或 Intel | `LabHub-macOS.zip` | `LabHubBar.app`、`Start LabHub.command` 和 `labhub` |
+| Windows | Intel / AMD 选 `windows_amd64.zip` 结尾的文件，ARM 选 `windows_arm64.zip` | `labhub.exe` |
+| Linux | Intel / AMD 选 `linux_amd64.tar.gz` 结尾的文件，ARM 选 `linux_arm64.tar.gz` | `labhub` |
 
-下载对应系统/架构的程序，解压后可重命名为 `labhub`（Windows 为 `labhub.exe`）。源码构建需要 Go 1.24+：
+例如，Windows x64 在 v0.3.3 中对应 `labhub_0.3.3_windows_amd64.zip`。只需要 Mac 命令行的用户也可选择对应架构的 `darwin` 包。[查看全部平台下载](https://github.com/poipoipoi0610-dot/LabHub/releases/latest)
+
+### 在 Mac 上看到第一台设备
+
+1. 将完整工具包解压到自己的文件夹，把 `LabHubBar.app` 拖到「应用程序」并打开。「快速入门」会介绍如何连接。以后可从「帮助 → 快速入门」再打开。
+2. **想看这台 Mac**，回到解压目录，双击 **`Start LabHub.command`**。它会启动本机的汇总端（Hub）和采集程序。保持打开的终端窗口，复制它显示的查看令牌。
+3. 在 LabHub 设置里，填入地址 `http://127.0.0.1:7331` 和刚才的查看令牌，点「保存并连接」。「多设备总览」出现这台 Mac 并显示「在线」，就已经接通。采集每 15 秒更新。
+
+按 Control-C 可停止这次启动的服务。下次双击同一脚本继续使用，配置保存在 `~/Library/Application Support/LabHub/Quickstart/`。如果提示端口 7331 已占用，先确认是否已有 Hub。手动启动的演示可以在它的终端按 Control-C 停止。
+
+**macOS 提示无法验证开发者？** 此 Mac 发行包尚未公证。确认下载来自本项目 Releases 后，可以按 Apple 的说明在「系统设置 → 隐私与安全性」中查看本次打开请求。[Apple 关于首次打开应用的说明](https://support.apple.com/zh-cn/102445)
+
+**已经有 Hub？** 直接打开 App，在设置中填管理员提供的地址和**查看令牌**。只有 Hub 和 App 在同一台电脑上时才填 `127.0.0.1`。管理员可在 Hub 的配置目录用 `./labhub token --config hub.json` 查看令牌。
+
+**只想先看界面？** 在含 `labhub` 的目录里打开终端，运行以下命令，保持终端开启。用 Mac App 连接 `http://127.0.0.1:3000`，将令牌留空；也可以用浏览器打开这个地址。界面标有「演示」，按 Control-C 即可结束。
 
 ```sh
-go build -trimpath -ldflags='-s -w' -o labhub ./cmd/labhub
+./labhub hub --demo --listen 127.0.0.1:3000
 ```
 
-Windows PowerShell 中把下面的 `./labhub` 改为 `.\labhub.exe`。
+### 在 Windows 或 Linux 上看到第一台设备
 
-Mac 用户可直接打开已安装的 LabHub，或解压 `LabHub-0.3.2-macOS.zip` 安装独立应用。完整工具包 `LabHub-macOS.zip` 还附带汇总和采集程序。包内的 `LabHubBar.app` 用于查看所有设备，`labhub` 用于运行 Hub 或采集器。在源码工作区，相同的构建产物位于 `dist/`。要用演示设备体验界面时，可按 [Mac 快速开始](macos/README.md)运行本机演示。
+在解压后含可执行文件的目录打开终端。Windows 用户请在 PowerShell 中将以下命令里的 `./labhub` 换成 `.\labhub.exe`。
+
+1. 在第一个终端依次运行以下命令，最后一条会持续运行。首次配对成功后，以后只需再启动 Hub 和 agent。
+
+   ```sh
+   ./labhub init --config hub.json
+   ./labhub pair --config hub.json --id my-pc --name "My PC" --url http://127.0.0.1:7331 --out my-pc.agent.json
+   ./labhub hub --config hub.json
+   ```
+
+2. 在同一目录打开第二个终端，记下第一条命令显示的**查看令牌**，再启动上报。
+
+   ```sh
+   ./labhub token --config hub.json
+   ./labhub agent --config my-pc.agent.json
+   ```
+
+3. 在这台电脑的浏览器打开 `http://127.0.0.1:7331`，用查看令牌登录。看到 **My PC** 在线后，可继续接入其他设备。关闭终端前可按 Control-C 停止对应进程。[设置后台运行](scripts/README.md)
+
+## 接入其他设备
 
 ### 通过 Tailscale 接入
 
@@ -80,7 +110,20 @@ Hub 本身不会自动采集本机；需要监控汇总电脑时，也为它注�
 
 服务按用户身份运行。Hub、Tailscale 采集器和主动上报 agent 各自独立。安装后使用脚本提示的**已安装配置路径**进行后续配对和编辑。[服务安装说明](scripts/README.md)
 
-安装 Hub 服务前，把 `hub.json` 中的 `listen` 改为要使用的 Tailscale IP 和端口。命令行 `--listen` 只影响这次手动启动，不会写回配置。
+如果其他设备需要直接访问 Hub，请在安装服务前将 `hub.json` 中的 `listen` 改为要使用的私网地址和端口。本机查看可沿用默认值。命令行 `--listen` 只影响这次手动启动。
+
+## 已实现
+
+- 显存：NVIDIA；Linux AMD 可用驱动接口；Apple Silicon 显示统一内存容量，并明确标注 GPU 独占用量不可用。
+- 内存：使用量、总量和使用率。
+- 硬盘：可写存储卷的使用量、容量、剩余空间，容量告警。
+- IP：活动网卡 IPv4 / IPv6，包括 Tailscale 地址。
+- CPU、在线/离线状态、最近上报、可用温度传感器、约两小时的分钟粒度趋势。
+- 浏览器看板：搜索、系统筛选、设备详情、告警页、连接说明。
+- Mac 原生控制台和菜单栏面板；Windows 登录任务、Linux 用户服务、macOS LaunchAgent 后台运行脚本。
+- Tailscale 自动发现、监控选择持久化、设备离线和采集异常提示。主动上报模式使用独立设备令牌。Mac 菜单栏的查看令牌存入钥匙串。
+
+不包含训练任务管理、远程执行、文件读取、日志收集、推送通知或公网托管。
 
 ## 轻量化策略
 
@@ -123,6 +166,8 @@ HTTP 只适合 Tailscale 等加密网络或可信局域网；公网必须使用�
 
 ## 开发与演示
 
+**从源码或测试构建安装**。仓库的 **Code → Download ZIP** 提供源码。完整 Mac 工具包可按 Mac 构建步骤生成。Windows 和 Linux 可安装 Go 1.24+，在源码目录运行 `go build -o labhub.exe ./cmd/labhub` 或 `go build -o labhub ./cmd/labhub`。测试构建可以登录 GitHub，从 Actions 构建页底部的 Artifacts 下载；Mac 选 `LabHub-macOS-unnotarized`，其他系统选 `labhub-cross-platform-unsigned`。[Mac 构建步骤](macos/README.md#从源码构建) · [GitHub Actions](https://github.com/poipoipoi0610-dot/LabHub/actions/workflows/build.yml)
+
 ```sh
 go test ./...
 go test -race ./...
@@ -133,6 +178,6 @@ go vet ./...
 ./scripts/build-release.sh
 ```
 
-演示模式明确标记为模拟数据，不接受设备上报。本地构建的发布包位于 `dist/`。仓库的 Actions 页面可下载成功构建的六种平台组合及 Mac 应用。Mac 应用可在 macOS 上用 Xcode 或命令行工具构建。Mac 本地发行包使用 ad-hoc 签名，未经 Apple 公证。
+本地构建的发布包位于 `dist/`。Mac 应用可在 macOS 上用 Xcode 或命令行工具构建。Mac 本地发行包使用 ad-hoc 签名，未经 Apple 公证。
 
 详细验证结果见 [验证记录](docs/VALIDATION.md)。

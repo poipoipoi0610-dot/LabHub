@@ -66,9 +66,10 @@ type HistoryPoint struct {
 }
 
 type Alert struct {
-	Level   string `json:"level"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Level    string `json:"level"`
+	Code     string `json:"code"`
+	Resource string `json:"resource,omitempty"`
+	Message  string `json:"message"`
 }
 
 type DeviceName struct {

@@ -21,8 +21,11 @@ APP="$BUILD_DIR/LabHubBar.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$SOURCE_DIR/Info.plist" "$APP/Contents/Info.plist"
 cp "$SOURCE_DIR/LabHub.icns" "$SOURCE_DIR/LabHubIcon.icon/Assets/LabHub.png" "$SOURCE_DIR/LabHubIcon.icon/Assets/LabHub-Dark.png" "$APP/Contents/Resources/"
+cp -R "$SOURCE_DIR/en.lproj" "$SOURCE_DIR/zh-Hans.lproj" "$APP/Contents/Resources/"
+mkdir -p "$APP/Contents/Resources/DeviceIcons"
+cp "$SOURCE_DIR/DeviceIcons/"*.svg "$APP/Contents/Resources/DeviceIcons/"
 # Compile both architectures from the same local snapshot, including on SMB workspaces.
-cp "$SOURCE_DIR/main.swift" "$SOURCE_DIR/Popover.swift" "$SOURCE_DIR/Console.swift" "$BUILD_DIR/"
+cp "$SOURCE_DIR/main.swift" "$SOURCE_DIR/Popover.swift" "$SOURCE_DIR/Console.swift" "$SOURCE_DIR/Alerts.swift" "$SOURCE_DIR/OverviewGrid.swift" "$SOURCE_DIR/AppLanguage.swift" "$SOURCE_DIR/LANDevices.swift" "$SOURCE_DIR/GettingStarted.swift" "$BUILD_DIR/"
 
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 # Full Xcode 26+ compiles the system's per-appearance icon for Finder and Dock.
@@ -41,7 +44,7 @@ if [[ ${sdk_version%%.*} -ge 26 ]] && actool="$(xcrun --find actool 2>/dev/null)
   plutil -replace CFBundleIconName -string "$icon_name" "$APP/Contents/Info.plist"
 fi
 for ARCH in arm64 x86_64; do
-  xcrun swiftc "$BUILD_DIR/main.swift" "$BUILD_DIR/Popover.swift" "$BUILD_DIR/Console.swift" -D LABHUB_NATIVE_APP \
+  xcrun swiftc "$BUILD_DIR/main.swift" "$BUILD_DIR/Popover.swift" "$BUILD_DIR/Console.swift" "$BUILD_DIR/Alerts.swift" "$BUILD_DIR/OverviewGrid.swift" "$BUILD_DIR/AppLanguage.swift" "$BUILD_DIR/LANDevices.swift" "$BUILD_DIR/GettingStarted.swift" -D LABHUB_NATIVE_APP \
     -parse-as-library -swift-version 5 -O -sdk "$SDK" -target "${ARCH}-apple-macos13.0" \
     -framework AppKit -framework Foundation -framework Security \
     -o "$BUILD_DIR/LabHubBar-$ARCH"

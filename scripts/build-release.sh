@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-version=${1:-0.3.2}
+version=${1:-0.3.3}
 [[ $version =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || { printf 'Invalid version\n' >&2; exit 2; }
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 go_bin=${GO_BIN:-go}
@@ -33,6 +33,9 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 wi
   cp "macos/$schemes/LabHub.xcscheme" "$package/macos/$schemes/"
   cp macos/Artwork/DrawIcon.swift macos/Artwork/LabHub.png macos/Artwork/LabHub-Dark.png "$package/macos/Artwork/"
   cp -R macos/LabHubIcon.icon "$package/macos/"
+  cp -R macos/en.lproj macos/zh-Hans.lproj "$package/macos/"
+  mkdir -p "$package/macos/DeviceIcons"
+  cp macos/DeviceIcons/*.svg "$package/macos/DeviceIcons/"
   if [[ $os == windows ]]; then
     cp scripts/install-service.ps1 "$package/scripts/"
     python3 - "$stage" "$name" "$root/dist/$name.zip" <<'PY'

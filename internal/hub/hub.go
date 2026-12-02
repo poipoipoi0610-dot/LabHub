@@ -24,7 +24,7 @@ import (
 	"labhub/web"
 )
 
-const Version = "0.3.2"
+const Version = "0.3.3"
 const maxBody = 1024 * 1024
 
 type stored struct {
@@ -397,15 +397,15 @@ func alerts(d model.Device) []model.Alert {
 			if label == "" {
 				label = v.Path
 			}
-			out = append(out, model.Alert{Level: level, Code: "disk", Message: fmt.Sprintf("%s 剩余 %s（已用 %.0f%%）", label, diskSize(v.Free), v.Percent)})
+			out = append(out, model.Alert{Level: level, Code: "disk", Resource: v.Path, Message: fmt.Sprintf("%s 剩余 %s（已用 %.0f%%）", label, diskSize(v.Free), v.Percent)})
 		}
 	}
 	if d.Snapshot.Memory.Percent >= 92 {
 		out = append(out, model.Alert{Level: "warning", Code: "memory", Message: fmt.Sprintf("内存使用率 %.0f%%", d.Snapshot.Memory.Percent)})
 	}
-	for _, g := range d.Snapshot.GPUs {
+	for index, g := range d.Snapshot.GPUs {
 		if g.MemoryKind != "unified" && g.MemoryUsedKnown && g.MemoryTotal > 0 && float64(g.MemoryUsed)/float64(g.MemoryTotal) >= .95 {
-			out = append(out, model.Alert{Level: "warning", Code: "vram", Message: g.Name + " 显存使用率超过 95%"})
+			out = append(out, model.Alert{Level: "warning", Code: "vram", Resource: fmt.Sprint(index), Message: g.Name + " 显存使用率超过 95%"})
 		}
 	}
 	return out

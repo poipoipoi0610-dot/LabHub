@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 private func label(_ size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
     let field = NSTextField(labelWithString: "")
@@ -112,7 +113,7 @@ private final class MetricTile: NSView {
         meter.minValue = 0
         meter.maxValue = 1
         meter.controlSize = .small
-        meter.setAccessibilityLabel("\(name)已用比例")
+        meter.setAccessibilityLabel(L("\(name)已用比例", "\(name) usage"))
 
         caption.font = .systemFont(ofSize: 11)
         caption.textColor = .secondaryLabelColor
@@ -155,32 +156,149 @@ private final class MetricTile: NSView {
     }
 }
 
+private struct PopoverFleetList: View {
+    static let rowHeight: CGFloat = 54
+    static let headerHeight: CGFloat = 28
+
+    static func viewportHeight(for count: Int) -> CGFloat {
+        count == 0 ? rowHeight : headerHeight + CGFloat(min(count, 6)) * rowHeight
+    }
+
+    @ObservedObject var layout: OverviewLayout
+    let devices: [Device]
+    let stale: Bool
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        if devices.isEmpty {
+            Text(L("暂无设备数据", "No device data")).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    Section {
+                        ForEach(layout.ordered(devices), id: \.id) { device in
+                            Button { onSelect(device.id) } label: {
+                                let sample = device.snapshot
+                                HStack(spacing: 6) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(device.name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                                        HStack(spacing: 4) {
+                                            Circle().fill(device.statusColor(stale: stale))
+                                                .frame(width: 5, height: 5)
+                                            Text(stale ? L("状态未知", "Status unknown") : device.statusLabel)
+                                            if sample != nil && (stale || device.status != "online") {
+                                                Text(L("· 上次采样", "· Last sample"))
+                                            }
+                                        }.font(.system(size: 12)).foregroundStyle(.secondary)
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                    columns(cpu: sample.map { percent($0.cpuPercent) } ?? "—",
+                                            ram: sample.flatMap { $0.memory.total > 0 ? percent($0.memory.percent) : nil } ?? "—",
+                                            gpu: vram(sample),
+                                            disk: sample?.overviewDisk.map { diskCapacity($0.free) } ?? "—")
+                                }
+                                .font(.system(size: 14, weight: .medium))
+                                .frame(height: Self.rowHeight)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(tooltip(for: device))
+                            .accessibilityIdentifier("popover.open.\(device.id)")
+                            .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
+                        }
+                    } header: {
+                        HStack(spacing: 6) {
+                            Text(L("设备", "Device")).frame(maxWidth: .infinity, alignment: .leading)
+                            columns(cpu: "CPU", ram: L("内存", "Memory"), gpu: L("显存", "VRAM"), disk: L("磁盘可用", "Disk free"))
+                        }
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                        .frame(height: Self.headerHeight)
+                        .background(.regularMaterial)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+        }
+    }
+
+    @ViewBuilder private func columns(cpu: String, ram: String, gpu: String, disk: String) -> some View {
+        Group {
+            column(gpu, title: L("显存", "VRAM"), width: AppLanguage.current.isEnglish ? 57 : 46).fontWeight(.semibold)
+                .help(L("已用显存占总容量的比例，多块 GPU 显示最高占比", "Percentage of VRAM in use. Shows the highest usage across GPUs."))
+            column(cpu, title: "CPU", width: 44)
+            column(ram, title: L("内存", "Memory"), width: AppLanguage.current.isEnglish ? 55 : 44)
+            column(disk, title: L("磁盘可用", "Disk free"), width: 82)
+        }.monospacedDigit().lineLimit(1)
+    }
+
+    private func column(_ value: String, title: String, width: CGFloat) -> some View {
+        Text(value).frame(width: width, alignment: .trailing)
+            .accessibilityLabel(value == title ? title : "\(title) \(value)")
+    }
+
+    private func vram(_ snapshot: Snapshot?) -> String {
+        guard let snapshot, let index = snapshot.overviewGPUIndex else { return "—" }
+        let gpu = snapshot.gpus[index]
+        if gpu.memoryKind == "unified" { return L("共享", "Shared") }
+        return gpu.memoryPercentText ?? "—"
+    }
+
+    private func tooltip(for device: Device) -> String {
+        var lines = ["\(device.name) · \(device.discoveredIPs.first ?? device.orderedAddresses.first ?? device.id)"]
+        if let snapshot = device.snapshot {
+            lines += snapshot.gpus.map { "\($0.name) · \($0.comparisonMemory)" }
+            if let disk = snapshot.overviewDisk {
+                lines.append(L("磁盘可用 · ", "Disk free · ") + disk.overviewDescription)
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 /// The panel uses native controls so it can stay open across background refreshes.
 final class DashboardController: NSViewController {
-    static let panelSize = NSSize(width: 430, height: 468)
+    static let panelSize = NSSize(width: 486, height: 468)
+    private static let inset: CGFloat = 20
+    private static let detailHeight: CGFloat = 290
+    var onResize: ((NSSize) -> Void)?
     var onRefresh: (() -> Void)?
     var onDashboard: (() -> Void)?
     var onSettings: (() -> Void)?
     var onQuit: (() -> Void)?
+    private let layout: OverviewLayout
+
+    init(layout: OverviewLayout = OverviewLayout()) {
+        self.layout = layout
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
 
     private var fleet: Fleet?
+    private var unreadAlerts = Set<DeviceAlert.ID>()
     private var stale = true
     private var error: String?
     private var receivedAt: Date?
     private var configured = false
     private var refreshing = false
     private var selectedID: String?
+    private let stack = NSStackView()
+    private let bodyArea = NSView()
+    private lazy var bodyHeight = bodyArea.heightAnchor.constraint(equalToConstant: Self.detailHeight)
+    private let singlePane = NSStackView()
+    private lazy var fleetList = NSHostingView(rootView: PopoverFleetList(layout: layout, devices: [], stale: true, onSelect: { _ in }))
+    private lazy var backButton = symbolButton(L("返回多设备总览", "Back to overview"), symbol: "chevron.left", action: #selector(showAll))
     private let chooser = NSPopUpButton(frame: .zero, pullsDown: false)
     private let fleetState = label(12, weight: .medium, color: .secondaryLabelColor)
     private let deviceInfo = label(12, color: .secondaryLabelColor)
     private let uptimeInfo = label(12, color: .secondaryLabelColor)
     private let status = NSTextField(wrappingLabelWithString: "")
     private let warningIcon = icon("exclamationmark.triangle.fill", color: .systemOrange, size: 13)
-    private let gpuTile = MetricTile("显存", symbol: "rectangle.3.group")
-    private let memoryTile = MetricTile("内存", symbol: "memorychip")
-    private let diskTile = MetricTile("硬盘", symbol: "internaldrive")
-    private let ipTile = MetricTile("IP 地址", symbol: "network", smallValue: true)
-    private lazy var refreshButton = symbolButton("刷新", symbol: "arrow.clockwise", action: #selector(refresh))
+    private let gpuTile = MetricTile(L("显存", "VRAM"), symbol: "rectangle.3.group")
+    private let memoryTile = MetricTile(L("内存", "Memory"), symbol: "memorychip")
+    private let diskTile = MetricTile(L("硬盘", "Storage"), symbol: "internaldrive")
+    private let ipTile = MetricTile(L("IP 地址", "IP address"), symbol: "network", smallValue: true)
+    private lazy var refreshButton = symbolButton(L("刷新", "Refresh"), symbol: "arrow.clockwise", action: #selector(refresh))
 
     override func loadView() {
         let bounds = NSRect(origin: .zero, size: Self.panelSize)
@@ -189,31 +307,30 @@ final class DashboardController: NSViewController {
         content.blendingMode = .behindWindow
         view = content
 
-        let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20)
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: Self.inset),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.inset),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Self.inset)
         ])
         let brand = label(20, weight: .semibold)
         brand.stringValue = "LabHub"
         let header = row([brand, fleetState, NSView(), refreshButton,
-                          symbolButton("设置", symbol: "gearshape", action: #selector(openSettings))])
+                          symbolButton(L("设置", "Settings"), symbol: "gearshape", action: #selector(openSettings))])
         chooser.controlSize = .regular
         chooser.font = .systemFont(ofSize: 14, weight: .medium)
         chooser.target = self
         chooser.action = #selector(selectDevice)
-        chooser.setAccessibilityLabel("选择设备")
+        chooser.setAccessibilityLabel(L("选择设备", "Select device"))
         chooser.lineBreakMode = .byTruncatingTail
         chooser.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         uptimeInfo.setAccessibilityIdentifier("popover.uptime")
 
-        status.font = .systemFont(ofSize: 11)
+        status.font = .systemFont(ofSize: 12)
         status.maximumNumberOfLines = 2
         status.preferredMaxLayoutWidth = Self.panelSize.width - 40
         status.cell?.truncatesLastVisibleLine = true
@@ -222,25 +339,47 @@ final class DashboardController: NSViewController {
         statusRow.alignment = .centerY
         warningIcon.setContentHuggingPriority(.required, for: .horizontal)
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let dashboardButton = button("完整控制台", action: #selector(openDashboard))
+        let dashboardButton = button(L("完整控制台", "Open Console"), action: #selector(openDashboard))
         dashboardButton.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
         dashboardButton.imagePosition = .imageLeading
         dashboardButton.keyEquivalent = "\r"
-        dashboardButton.toolTip = "打开 LabHub 主窗口"
+        dashboardButton.toolTip = L("打开 LabHub 主窗口", "Open the LabHub window")
         dashboardButton.setAccessibilityIdentifier("open-console")
-        let footer = row([dashboardButton, NSView(), button("退出", action: #selector(quit))])
+        let footer = row([dashboardButton, NSView(), button(L("退出", "Quit"), action: #selector(quit))])
         let metrics = MetricGroup(top: [gpuTile, memoryTile], bottom: [diskTile, ipTile])
         metrics.heightAnchor.constraint(equalToConstant: 244).isActive = true
+        singlePane.orientation = .vertical
+        singlePane.alignment = .leading
+        singlePane.spacing = 10
+        for item in [deviceInfo, uptimeInfo, metrics] as [NSView] {
+            singlePane.addArrangedSubview(item)
+            item.widthAnchor.constraint(equalTo: singlePane.widthAnchor).isActive = true
+        }
+        singlePane.setCustomSpacing(3, after: deviceInfo)
+        bodyHeight.isActive = true
+        fleetList.sizingOptions = []
+        for pane in [singlePane, fleetList] as [NSView] {
+            pane.translatesAutoresizingMaskIntoConstraints = false
+            bodyArea.addSubview(pane)
+            NSLayoutConstraint.activate([
+                pane.leadingAnchor.constraint(equalTo: bodyArea.leadingAnchor),
+                pane.trailingAnchor.constraint(equalTo: bodyArea.trailingAnchor),
+                pane.topAnchor.constraint(equalTo: bodyArea.topAnchor)
+            ])
+        }
+        fleetList.bottomAnchor.constraint(equalTo: bodyArea.bottomAnchor).isActive = true
+        let navigation = row([backButton, chooser])
+        backButton.setContentHuggingPriority(.required, for: .horizontal)
+        chooser.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let divider = NSBox()
         divider.boxType = .separator
         divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        for item in [header, chooser, deviceInfo, uptimeInfo, metrics, statusRow, divider, footer] as [NSView] {
+        for item in [header, navigation, bodyArea, statusRow, divider, footer] as [NSView] {
             stack.addArrangedSubview(item)
             item.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
-        status.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        stack.setCustomSpacing(5, after: chooser)
-        stack.setCustomSpacing(3, after: deviceInfo)
+        status.setContentCompressionResistancePriority(.required, for: .vertical)
+        stack.setCustomSpacing(5, after: navigation)
         stack.setCustomSpacing(4, after: statusRow)
     }
 
@@ -269,42 +408,36 @@ final class DashboardController: NSViewController {
         return button
     }
 
-    func render(fleet: Fleet?, stale: Bool, error: String?, receivedAt: Date?, configured: Bool, refreshing: Bool) {
+    func render(fleet: Fleet?, stale: Bool, error: String?, receivedAt: Date?, configured: Bool, refreshing: Bool, unreadAlerts: Set<DeviceAlert.ID>) {
         self.fleet = fleet
         self.stale = stale
         self.error = error
         self.receivedAt = receivedAt
         self.configured = configured
         self.refreshing = refreshing
+        self.unreadAlerts = unreadAlerts
         _ = view
         let devices = fleet?.devices ?? []
         let online = devices.filter { $0.status == "online" }.count
-        let summary = stale ? (receivedAt == nil ? "等待连接" : "状态未知") : "\(online) / \(devices.count) 在线"
-        fleetState.stringValue = (fleet?.demo == true ? "演示 · " : "") + summary
-        refreshButton.toolTip = refreshing ? "正在同步设备数据" : "刷新"
+        let summary = stale ? (receivedAt == nil ? L("等待连接", "Connecting") : L("状态未知", "Status unknown")) : L("\(online) / \(devices.count) 在线", "\(online) / \(devices.count) online")
+        fleetState.stringValue = (fleet?.demo == true ? L("演示 · ", "Demo · ") : "") + summary
+        refreshButton.toolTip = refreshing ? L("正在同步设备数据", "Updating devices") : L("刷新", "Refresh")
         refreshButton.isEnabled = configured && !refreshing
         updateChooser(devices)
+        fleetList.rootView = PopoverFleetList(layout: layout, devices: devices, stale: stale) { [weak self] id in
+            self?.select(id)
+        }
         updateDevice()
     }
 
     private func updateChooser(_ devices: [Device]) {
-        let selected = devices.firstIndex { $0.id == selectedID } ?? 0
-        selectedID = devices.isEmpty ? nil : devices[selected].id
+        if let id = selectedID, !devices.contains(where: { $0.id == id }) { selectedID = nil }
         chooser.isEnabled = !devices.isEmpty
-        if devices.isEmpty {
-            let placeholder = configured ? "等待设备接入" : "连接你的 LabHub"
-            if chooser.itemArray.count != 1 || chooser.lastItem?.representedObject != nil || chooser.title != placeholder {
-                chooser.removeAllItems()
-                chooser.addItem(withTitle: placeholder)
-            }
-            return
-        }
         // NSPopUpButton.addItem(withTitle:) coalesces identical titles. Agents have
         // distinct IDs but can share a display name (and status), so insert menu items.
-        if chooser.itemArray.count != devices.count || zip(chooser.itemArray, devices).contains(where: {
-            ($0.0.representedObject as? String) != $0.1.id
-        }) {
+        if chooser.numberOfItems == 0 || chooser.itemArray.dropFirst().compactMap({ $0.representedObject as? String }) != devices.map(\.id) {
             chooser.removeAllItems()
+            chooser.addItem(withTitle: L("多设备总览", "Device overview"))
             for device in devices {
                 let item = NSMenuItem(title: device.name, action: nil, keyEquivalent: "")
                 item.representedObject = device.id
@@ -312,13 +445,21 @@ final class DashboardController: NSViewController {
             }
         }
         let names = Dictionary(grouping: devices, by: \.name)
-        for (item, device) in zip(chooser.itemArray, devices) {
-            let state = stale ? "状态未知" : device.statusLabel
+        for (item, device) in zip(chooser.itemArray.dropFirst(), devices) {
+            let state = stale ? L("状态未知", "Status unknown") : device.statusLabel
             let display = names[device.name]?.count == 1 ? device.name : "\(device.name) (\(device.id))"
             let title = "\(display)  ·  \(state)"
             if item.title != title { item.title = title }
         }
-        chooser.selectItem(at: selected)
+        chooser.selectItem(at: devices.firstIndex { $0.id == selectedID }.map { $0 + 1 } ?? 0)
+    }
+
+    @objc func showAll() { select(nil) }
+
+    private func select(_ id: String?) {
+        selectedID = id
+        updateChooser(fleet?.devices ?? [])
+        updateDevice()
     }
 
     @objc private func selectDevice() {
@@ -328,98 +469,104 @@ final class DashboardController: NSViewController {
 
     private func updateDevice() {
         let device = fleet?.devices.first { $0.id == selectedID }
+        singlePane.isHidden = device == nil
+        fleetList.isHidden = device != nil
+        backButton.isHidden = device == nil
+        bodyHeight.constant = device == nil ? PopoverFleetList.viewportHeight(for: fleet?.devices.count ?? 0) : Self.detailHeight
+        defer {
+            let size = NSSize(width: Self.panelSize.width, height: ceil(stack.fittingSize.height) + Self.inset * 2)
+            if preferredContentSize != size {
+                preferredContentSize = size
+                onResize?(size)
+            }
+        }
+        if device == nil { updateStatus(nil); return }
         let snapshot = device?.snapshot
-        uptimeInfo.stringValue = device?.uptimeLabel(stale: stale) ?? "开机时长 —"
-        if let snapshot {
-            let os = ["darwin": "macOS", "linux": "Linux", "windows": "Windows"][snapshot.os] ?? snapshot.os
-            let historic = stale || device?.status != "online"
-            deviceInfo.stringValue = "\(os)  ·  CPU \(String(format: "%.0f%%", snapshot.cpuPercent))" + (historic ? "  ·  上次采集数据" : "")
-        } else if let device, let os = device.discoveredOS {
-            deviceInfo.stringValue = "\(device.discoveryLabel) · \(os) · 尚无采集数据"
+        uptimeInfo.stringValue = device?.uptimeLabel(stale: stale) ?? L("开机时长 —", "Uptime —")
+        if let device, let snapshot {
+            let os = device.operatingSystem.displayName
+            let historic = stale || device.status != "online"
+            deviceInfo.stringValue = "\(os)  ·  CPU \(String(format: "%.0f%%", snapshot.cpuPercent))" + (historic ? L("  ·  上次采集数据", "  ·  Last sample") : "")
+        } else if let device, device.discoveredOS != nil {
+            deviceInfo.stringValue = L("\(device.discoveryLabel) · \(device.operatingSystem.displayName) · 尚无采集数据", "\(device.discoveryLabel) · \(device.operatingSystem.displayName) · No samples")
         } else {
-            deviceInfo.stringValue = device == nil ? "尚无设备数据" : "尚无采集数据"
+            deviceInfo.stringValue = device == nil ? L("尚无设备数据", "No device data") : L("尚无采集数据", "No samples")
         }
 
-        if let gpus = snapshot?.gpus, let gpu = gpus.first {
-            let identification = gpus.count == 1 ? gpu.name : "\(gpu.name) · 1 / \(gpus.count) 块"
+        if let snapshot, let index = snapshot.overviewGPUIndex {
+            let gpu = snapshot.gpus[index]
+            let identification = snapshot.gpus.count == 1 ? gpu.name : "\(gpu.name) · GPU \(index + 1) / \(snapshot.gpus.count)"
             if gpu.memoryKind == "unified" {
-                let capacity = gpu.memoryTotal > 0 ? "共享容量 \(compact(gpu.memoryTotal))" : "与系统内存共享"
-                gpuTile.show("统一内存", "\(capacity)\n\(identification)")
+                let capacity = gpu.memoryTotal > 0 ? L("共享容量 \(compact(gpu.memoryTotal))", "\(compact(gpu.memoryTotal)) shared") : L("与系统内存共享", "Shared with system memory")
+                gpuTile.show(L("统一内存", "Unified memory"), "\(capacity)\n\(identification)")
             } else if gpu.memoryTotal > 0 {
                 let total = compact(gpu.memoryTotal)
-                let value = gpu.memoryUsedKnown ? compact(gpu.memoryUsed) : "用量未知"
-                gpuTile.show(value, "\(gpu.memoryUsedKnown ? "已用 / " : "总显存 ")\(total)\n\(identification)",
-                             ratio: gpu.memoryUsedKnown ? Double(gpu.memoryUsed) / Double(gpu.memoryTotal) : nil)
+                let value = gpu.memoryUsedKnown ? compact(gpu.memoryUsed) : L("用量未知", "Usage unknown")
+                gpuTile.show(value, L("\(gpu.memoryUsedKnown ? "已用 / " : "总显存 ")\(total)\n\(identification)", "\(gpu.memoryUsedKnown ? "used of " : "Total VRAM ")\(total)\n\(identification)"),
+                             ratio: gpu.memoryPercent.map { $0 / 100 })
+            } else if gpu.memoryUsedKnown {
+                gpuTile.show(compact(gpu.memoryUsed), L("已用显存 · 总容量未提供\n\(identification)", "VRAM used · Total unavailable\n\(identification)"))
             } else {
-                gpuTile.show("不可获取", "\(identification)\n显存用量不可用")
+                gpuTile.show(L("不可获取", "Unavailable"), L("\(identification)\n显存用量不可用", "\(identification)\nVRAM usage unavailable"))
             }
         } else {
-            gpuTile.show("—", snapshot == nil ? "等待显存数据" : "未获得 GPU 显存指标")
+            gpuTile.show("—", snapshot == nil ? L("等待显存数据", "Waiting for VRAM data") : L("未获得 GPU 显存指标", "No VRAM metrics"))
         }
         if let memory = snapshot?.memory, memory.total > 0 {
-            memoryTile.show(compact(memory.used), "已用 / \(compact(memory.total)) 总内存", ratio: memory.percent / 100)
+            memoryTile.show(compact(memory.used), L("已用 / \(compact(memory.total)) 总内存", "used of \(compact(memory.total)) RAM"), ratio: memory.percent / 100)
         } else {
-            memoryTile.show("—", snapshot == nil ? "等待内存数据" : "未获得内存数据")
+            memoryTile.show("—", snapshot == nil ? L("等待内存数据", "Waiting for memory data") : L("未获得内存数据", "No memory data"))
         }
-        if let disks = snapshot?.disks, let disk = disks.min(by: { $0.free < $1.free }) {
-            let caption = disks.count > 1 ? "最少可用" : "可用"
-            diskTile.show(diskCapacity(disk.free), "\(caption) · 总计 \(diskCapacity(disk.total))\n\(disk.displayName) · 已用 \(String(format: "%.0f%%", disk.percent))",
+        if let disk = snapshot?.overviewDisk {
+            diskTile.show(diskCapacity(disk.free), L("可用 / 总计 \(diskCapacity(disk.total))\n\(disk.overviewName) · 已用 \(String(format: "%.0f%%", disk.percent))", "free of \(diskCapacity(disk.total))\n\(disk.overviewName) · \(String(format: "%.0f%%", disk.percent)) used"),
                           ratio: disk.percent / 100)
-            if disk.displayName != disk.path { diskTile.toolTip?.append("\n\(disk.path)") }
+            diskTile.toolTip = disk.overviewDescription
         } else {
-            diskTile.show("—", snapshot == nil ? "等待磁盘数据" : "未获得磁盘数据")
+            diskTile.show("—", snapshot == nil ? L("等待磁盘数据", "Waiting for disk data") : L("未获得磁盘数据", "No disk data"))
         }
-        let ips = snapshot?.ips ?? device?.discoveredIPs ?? []
-        // Tailscale uses 100.64.0.0/10 and fd7a:115c:a1e0::/48.
-        let addresses = ips.filter(isOverlayAddress) + ips.filter { !isOverlayAddress($0) }
+        let addresses = device?.orderedAddresses ?? []
         if let primary = addresses.first {
             let remaining = addresses.dropFirst()
             let source = snapshot == nil ? device?.discoveryLabel : nil
             let detail = ([source].compactMap { $0 } + remaining).joined(separator: "\n")
-            ipTile.show(primary, detail.isEmpty ? "设备接口地址" : detail)
+            ipTile.show(primary, detail.isEmpty ? L("设备接口地址", "Device interface address") : detail)
         } else {
-            ipTile.show("—", snapshot == nil ? "等待网络地址" : "未获得网络地址")
+            ipTile.show("—", snapshot == nil ? L("等待网络地址", "Waiting for an address") : L("未获得网络地址", "No network address"))
         }
         updateStatus(device)
-    }
-
-    private func isOverlayAddress(_ address: String) -> Bool {
-        if address.lowercased().hasPrefix("fd7a:115c:a1e0:") { return true }
-        let octets = address.split(separator: ".")
-        return octets.count == 4 && octets[0] == "100" && UInt8(octets[1]).map { (64...127).contains($0) } == true
     }
 
     private func updateStatus(_ device: Device?) {
         var message: String
         var warning = false
         if let error {
-            message = "连接异常 · \(error)"
+            message = L("连接异常 · \(error)", "Connection error · \(error)")
             warning = true
         } else if !configured {
-            message = "在设置中填写汇总端地址与查看令牌。"
+            message = L("在设置中填写汇总端地址与查看令牌。", "Enter your Hub address and viewer token in Settings.")
         } else if receivedAt == nil {
-            message = refreshing ? "正在连接汇总端…" : "等待首次同步"
+            message = refreshing ? L("正在连接汇总端…", "Connecting to the Hub…") : L("等待首次同步", "Waiting for first sync")
         } else if stale {
-            message = "数据已过期，请检查汇总端连接。"
+            message = L("数据已过期，请检查汇总端连接。", "Data is stale. Check the Hub connection.")
             warning = true
         } else if let device, device.status != "online" {
             switch device.status {
-            case "collector_unavailable": message = "采集器不可达，请检查采集器是否运行及网络权限。"
-            case "metrics_unavailable": message = "采集器未提供有效指标。"
-            case "discovery_unavailable": message = "Hub 无法确认设备状态，请检查 Tailscale 连接。"
+            case "collector_unavailable": message = L("采集器不可达，请检查采集器是否运行及网络权限。", "Collector unreachable. Check that it’s running and has network access.")
+            case "metrics_unavailable": message = L("采集器未提供有效指标。", "The collector returned no valid metrics.")
+            case "discovery_unavailable": message = L("Hub 无法确认设备状态，请检查 Tailscale 连接。", "The Hub couldn’t confirm device status. Check the Tailscale connection.")
             default: message = device.statusLabel
             }
-            warning = device.status != "pending"
-        } else if let alert = device?.alerts.first {
-            message = alert.message
+            warning = device.status != "pending" && (device.alerts.isEmpty || device.alerts.contains { unreadAlerts.contains($0.id) })
+        } else if let alert = device?.alerts.first(where: { unreadAlerts.contains($0.id) }) {
+            message = alert.displayMessage
             warning = true
         } else if let receivedAt {
-            message = "\(receivedAt.formatted(date: .omitted, time: .standard)) 已刷新 · 每 15 秒同步"
+            message = L("\(receivedAt.formatted(date: .omitted, time: .standard)) 已刷新 · 每 15 秒同步", "Updated \(receivedAt.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: AppLanguage.current.locale))) · Syncs every 15 seconds")
         } else {
-            message = "等待首次同步"
+            message = L("等待首次同步", "Waiting for first sync")
         }
         if (stale || device?.status != "online"), let seen = device?.lastSeen {
-            message += "\n最近收到数据 \(readableDate(seen))"
+            message += L("\n最近收到数据 \(readableDate(seen))", "\nLast seen \(readableDate(seen))")
         }
         status.stringValue = message
         warningIcon.isHidden = !warning
@@ -441,7 +588,7 @@ final class DashboardController: NSViewController {
         let preciseDate = parser.date(from: value)
         parser.formatOptions = [.withInternetDateTime]
         guard let date = preciseDate ?? parser.date(from: value) else { return value }
-        return date.formatted(date: .numeric, time: .standard)
+        return date.formatted(Date.FormatStyle(date: .numeric, time: .standard, locale: AppLanguage.current.locale))
     }
 
     @objc private func refresh() { onRefresh?() }

@@ -31,11 +31,12 @@ for arch in arm64 x86_64; do
 done
 
 mkdir -p "$package"/{macos,scripts,docs}
+install -m 755 "macos/Start LabHub.command" "$package/Start LabHub.command"
 install -m 644 README.md "$package/README.md"
 install -m 644 macos/README.md "$package/macos/README.md"
 install -m 644 scripts/README.md "$package/scripts/README.md"
 install -m 755 scripts/install-service.sh "$package/scripts/install-service.sh"
-install -m 644 docs/VALIDATION.md docs/rtx4090-tailscale.png "$package/docs/"
+install -m 644 docs/QUICKSTART.en.md docs/VALIDATION.md docs/rtx4090-tailscale.png "$package/docs/"
 
 # Stage the ZIP on the destination filesystem so readers only see a complete file.
 archive=$(mktemp "$out/LabHub-macOS.XXXXXX")

@@ -27,7 +27,7 @@ node tests/auth-browser-smoke.cjs
 
 ```sh
 work=$(mktemp -d)
-swiftc -parse-as-library macos/main.swift macos/Popover.swift macos/Console.swift tests/MacConsole.swift -o "$work/test-console"
+swiftc -parse-as-library macos/main.swift macos/Popover.swift macos/Console.swift macos/Alerts.swift macos/OverviewGrid.swift macos/AppLanguage.swift macos/LANDevices.swift macos/GettingStarted.swift tests/MacConsole.swift -o "$work/test-console"
 "$work/test-console"
 ```
 

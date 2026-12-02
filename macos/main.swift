@@ -12,6 +12,34 @@ struct Fleet: Decodable {
     let canRename: Bool?
     enum CodingKeys: String, CodingKey { case devices, demo, canRename = "can_rename" }
 }
+
+enum DeviceSystem: Equatable {
+    case apple(String), linux, windows, other(String)
+
+    init(_ reported: String?, fallback: String? = nil) {
+        let name = [reported, fallback].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+        switch name.lowercased() {
+        case "darwin", "macos", "mac os x", "os x": self = .apple("macOS")
+        case "ios": self = .apple("iOS")
+        case "ipados": self = .apple("iPadOS")
+        case "tvos": self = .apple("tvOS")
+        case "linux": self = .linux
+        case "windows": self = .windows
+        default: self = .other(name)
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .apple(let name): return name
+        case .linux: return "Linux"
+        case .windows: return "Windows"
+        case .other(let name): return name.isEmpty ? L("系统未知", "Unknown OS") : name
+        }
+    }
+}
+
 struct Device: Decodable {
     let id: String
     var name: String
@@ -24,19 +52,35 @@ struct Device: Decodable {
     let history: [HistoryPoint]
     let discoveredOS: String?
     let discoveredIPs: [String]
-    var operatingSystem: String? { snapshot?.os ?? discoveredOS }
+    var operatingSystem: DeviceSystem { DeviceSystem(snapshot?.os, fallback: discoveredOS) }
+    var orderedAddresses: [String] {
+        let reported = snapshot?.ips ?? []
+        let ips = reported.isEmpty ? discoveredIPs : reported
+        return ips.filter(Self.isOverlayAddress) + ips.filter { !Self.isOverlayAddress($0) }
+    }
+    private static func isOverlayAddress(_ address: String) -> Bool {
+        if address.lowercased().hasPrefix("fd7a:115c:a1e0:") { return true }
+        let octets = address.split(separator: ".")
+        return octets.count == 4 && octets[0] == "100" && UInt8(octets[1]).map { (64...127).contains($0) } == true
+    }
+    static func overviewOrder(_ lhs: Self, _ rhs: Self) -> Bool {
+        let leftOnline = lhs.status == "online", rightOnline = rhs.status == "online"
+        if leftOnline != rightOnline { return leftOnline }
+        let order = lhs.name.localizedStandardCompare(rhs.name)
+        return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+    }
     var discoveryLabel: String {
-        ["discovery_unavailable", "offline", "pending"].contains(status) ? "上次发现" : "Tailscale 发现"
+        ["discovery_unavailable", "offline", "pending"].contains(status) ? L("上次发现", "Last discovered") : L("Tailscale 发现", "Discovered by Tailscale")
     }
     var statusLabel: String {
         switch status {
-        case "online": return "在线"
-        case "offline": return "设备离线"
-        case "pending": return id.hasPrefix("ts:") ? "等待首次采集" : "等待上报"
-        case "collector_unavailable": return "采集器不可达"
-        case "metrics_unavailable": return "指标不可用"
-        case "discovery_unavailable": return "设备发现不可用"
-        default: return "状态未知"
+        case "online": return L("在线", "Online")
+        case "offline": return L("设备离线", "Offline")
+        case "pending": return id.hasPrefix("ts:") ? L("等待首次采集", "Awaiting first sample") : L("等待上报", "Awaiting report")
+        case "collector_unavailable": return L("采集器不可达", "Collector unreachable")
+        case "metrics_unavailable": return L("指标不可用", "Metrics unavailable")
+        case "discovery_unavailable": return L("设备发现不可用", "Discovery unavailable")
+        default: return L("状态未知", "Status unknown")
         }
     }
     enum CodingKeys: String, CodingKey {
@@ -55,7 +99,8 @@ struct Device: Decodable {
         lastSeen = try fields.decodeIfPresent(String.self, forKey: .lastSeen)
         snapshot = try fields.decodeIfPresent(Snapshot.self, forKey: .snapshot)
         history = try fields.decodeIfPresent([HistoryPoint].self, forKey: .history) ?? []
-        alerts = try fields.decodeIfPresent([DeviceAlert].self, forKey: .alerts) ?? []
+        let payloads = try fields.decodeIfPresent([DeviceAlert.Payload].self, forKey: .alerts) ?? []
+        alerts = DeviceAlert.identify(payloads, device: id, snapshot: snapshot)
         discoveredOS = try fields.decodeIfPresent(String.self, forKey: .discoveredOS)
         discoveredIPs = try fields.decodeIfPresent([String].self, forKey: .discoveredIPs) ?? []
     }
@@ -96,6 +141,20 @@ struct Snapshot: Decodable {
     let gpus: [GPU]
     let warnings: [String]
 
+    var overviewDisk: Disk? {
+        disks.filter(\.isLocalStorageVolume).max { left, right in
+            if left.total != right.total { return left.total < right.total }
+            // APFS can report the same capacity for its system and writable Data volume.
+            if left.path == "/System/Volumes/Data" { return false }
+            if right.path == "/System/Volumes/Data" { return true }
+            return left.path > right.path
+        }
+    }
+
+    var overviewGPUIndex: Int? {
+        gpus.indices.max { (gpus[$0].memoryPercent ?? -1) < (gpus[$1].memoryPercent ?? -1) }
+    }
+
     var uptimeText: String? {
         // Older collectors also send a zero when the system uptime query fails.
         guard let seconds = uptimeSeconds,
@@ -103,9 +162,9 @@ struct Snapshot: Decodable {
         let days = seconds / 86_400
         let hours = seconds / 3_600 % 24
         let minutes = seconds / 60 % 60
-        if days > 0 { return "\(days) 天 \(hours) 小时 \(minutes) 分钟" }
-        if hours > 0 { return "\(hours) 小时 \(minutes) 分钟" }
-        return minutes > 0 ? "\(minutes) 分钟" : "不足 1 分钟"
+        if days > 0 { return L("\(days) 天 \(hours) 小时 \(minutes) 分钟", "\(days)d \(hours)h \(minutes)m") }
+        if hours > 0 { return L("\(hours) 小时 \(minutes) 分钟", "\(hours)h \(minutes)m") }
+        return minutes > 0 ? L("\(minutes) 分钟", "\(minutes)m") : L("不足 1 分钟", "Less than a minute")
     }
     enum CodingKeys: String, CodingKey {
         case os, ips, memory, disks, gpus, warnings, arch, hostname, timestamp, network, temperatures
@@ -138,6 +197,10 @@ struct GPU: Decodable {
     let memoryUsedKnown: Bool
     let utilizationPercent: Double?
     let temperatureC: Double?
+    var memoryPercent: Double? {
+        guard memoryKind != "unified", memoryUsedKnown, memoryTotal > 0 else { return nil }
+        return min(100, 100 * Double(memoryUsed) / Double(memoryTotal))
+    }
     enum CodingKeys: String, CodingKey {
         case name
         case memoryUsed = "memory_used"
@@ -152,27 +215,60 @@ struct GPU: Decodable {
         name = try fields.decode(String.self, forKey: .name)
         utilizationPercent = try fields.decodeIfPresent(Double.self, forKey: .utilizationPercent)
         temperatureC = try fields.decodeIfPresent(Double.self, forKey: .temperatureC)
-        memoryUsed = try fields.decodeIfPresent(UInt64.self, forKey: .memoryUsed) ?? 0
+        let reportedUsed = try fields.decodeIfPresent(UInt64.self, forKey: .memoryUsed)
+        memoryUsed = reportedUsed ?? 0
         memoryTotal = try fields.decodeIfPresent(UInt64.self, forKey: .memoryTotal) ?? 0
         memoryKind = try fields.decodeIfPresent(String.self, forKey: .memoryKind) ?? "unknown"
-        memoryUsedKnown = try fields.decodeIfPresent(Bool.self, forKey: .memoryUsedKnown) ?? false
+        memoryUsedKnown = try fields.decodeIfPresent(Bool.self, forKey: .memoryUsedKnown) == true && reportedUsed != nil
     }
 }
 struct Disk: Decodable {
     let path: String
     let volumeName: String?
+    let filesystem: String?
+    let device: String?
     let free: UInt64
     let total: UInt64
     let percent: Double
 
     enum CodingKeys: String, CodingKey {
-        case path, free, total, percent
+        case path, free, total, percent, filesystem, device
         case volumeName = "volume_name"
     }
     var displayName: String {
         guard let volumeName, !volumeName.isEmpty else { return path }
         return volumeName
     }
+
+    private static let nonLocalFilesystems: Set<String> = [
+        "smbfs", "smb3", "cifs", "nfs", "nfs4", "afpfs", "webdav", "davfs", "davfs2",
+        "sshfs", "fuse.sshfs", "fuse.rclone", "9p", "virtiofs", "ceph", "lustre", "glusterfs",
+        "tmpfs", "devtmpfs", "ramfs", "overlay", "aufs", "squashfs", "autofs", "proc", "sysfs"
+    ]
+
+    private static func isNetworkLocation(_ location: String) -> Bool {
+        let name = location.replacingOccurrences(of: "\\", with: "/").lowercased()
+        if name.hasPrefix("//?/unc/") { return true }
+        if name.hasPrefix("//") { return !name.hasPrefix("//?/") && !name.hasPrefix("//./") }
+        // An NFS/SSHFS source is host:/path, while a Windows drive is C:/path.
+        guard let colon = name.range(of: ":/") else { return false }
+        return name.distance(from: name.startIndex, to: colon.lowerBound) > 1
+    }
+
+    var isLocalStorageVolume: Bool {
+        guard total > 0, !path.isEmpty, !Self.nonLocalFilesystems.contains(filesystem?.lowercased() ?? ""),
+              !Self.isNetworkLocation(path), !Self.isNetworkLocation(device ?? "") else { return false }
+        let mount = path.lowercased()
+        for helper in ["/boot", "/efi", "/mnt/factory", "/recovery"] {
+            if mount == helper || mount.hasPrefix(helper + "/") { return false }
+        }
+        return !mount.hasPrefix("/system/volumes/") || mount == "/system/volumes/data"
+    }
+
+    var overviewDescription: String {
+        L("容量最大的本地存储卷 · \(path)\n可用 \(diskCapacity(free)) / 总计 \(diskCapacity(total))", "Largest local volume · \(path)\n\(diskCapacity(free)) free of \(diskCapacity(total))")
+    }
+    var overviewName: String { displayName == "/" ? L("系统卷 /", "System volume /") : displayName }
 }
 
 // System Settings uses decimal units for storage. RAM and VRAM keep their binary units.
@@ -184,10 +280,8 @@ func diskCapacity(_ bytes: UInt64) -> String {
         amount /= 1_000
         unit = nextUnit
     }
-    return "\(amount.formatted(.number.precision(.fractionLength(0...2)))) \(unit)"
+    return "\(amount.formatted(.number.precision(.fractionLength(0...2)).locale(AppLanguage.current.locale))) \(unit)"
 }
-struct DeviceAlert: Decodable { let level: String; let message: String }
-
 enum SetupError: LocalizedError {
     case invalidURL
     case insecurePublicURL
@@ -195,12 +289,12 @@ enum SetupError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "请输入汇总端的完整地址，如 http://100.80.10.20:7331。地址不能包含账户、路径、查询参数或令牌。"
+            return L("请输入汇总端的完整地址，如 http://100.80.10.20:7331。地址不能包含账户、路径、查询参数或令牌。", "Enter the full Hub address, such as http://100.80.10.20:7331. Omit credentials, paths, queries, and tokens.")
         case .insecurePublicURL:
-            return "公网地址需要 HTTPS。HTTP 仅支持局域网 IP、localhost、Tailscale IP、.ts.net、.local 或单段 MagicDNS 主机名。"
+            return L("公网地址需要 HTTPS。HTTP 仅支持局域网 IP、localhost、Tailscale IP、.ts.net、.local 或单段 MagicDNS 主机名。", "Public addresses require HTTPS. HTTP supports LAN and Tailscale IPs, localhost, .ts.net, .local, and single-label MagicDNS names.")
         case .keychain(let status):
-            let detail = SecCopyErrorMessageString(status, nil) as String? ?? "未知错误"
-            return "无法访问 macOS 钥匙串：\(detail)（\(status)）。"
+            let detail = SecCopyErrorMessageString(status, nil) as String? ?? L("未知错误", "Unknown error")
+            return L("无法访问 macOS 钥匙串：\(detail)（\(status)）。", "Couldn’t access the macOS Keychain (\(status)). \(detail)")
         }
     }
 }
@@ -295,7 +389,7 @@ enum TokenStore {
         let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound {
             var item = query.merging(update) { _, new in new }
-            item[kSecAttrLabel as String] = "LabHub 查看令牌"
+            item[kSecAttrLabel as String] = L("LabHub 查看令牌", "LabHub viewer token")
             let addStatus = SecItemAdd(item as CFDictionary, nil)
             guard addStatus == errSecSuccess else { throw SetupError.keychain(addStatus) }
         } else if status != errSecSuccess { throw SetupError.keychain(status) }
@@ -356,17 +450,17 @@ enum HubClient {
         let task = session.dataTask(with: request) { data, response, error in
             let result = Result { () throws -> Payload in
                 if let error = error { throw error }
-                guard let response = response as? HTTPURLResponse else { throw HubResponseError("没有收到有效的 HTTP 响应。") }
+                guard let response = response as? HTTPURLResponse else { throw HubResponseError(L("没有收到有效的 HTTP 响应。", "The Hub did not return a valid HTTP response.")) }
                 switch response.statusCode {
                 case 200:
                     guard let data = data, !data.isEmpty, data.count <= 8 * 1024 * 1024 else {
-                        throw HubResponseError("汇总端返回的数据为空或过大。")
+                        throw HubResponseError(L("汇总端返回的数据为空或过大。", "The Hub response was empty or too large."))
                     }
                     do { return try JSONDecoder().decode(Payload.self, from: data) }
-                    catch { throw HubResponseError("汇总端返回了无法识别的数据，请确认版本和地址。") }
-                case 401, 403: throw HubResponseError("查看权限不足，请检查连接设置中的令牌。", statusCode: response.statusCode)
-                case 300...399: throw HubResponseError("地址发生重定向，请填写最终汇总端地址。")
-                default: throw HubResponseError("汇总端返回 HTTP \(response.statusCode)。", statusCode: response.statusCode)
+                    catch { throw HubResponseError(L("汇总端返回了无法识别的数据，请确认版本和地址。", "The Hub returned unrecognized data. Check the Hub version and address.")) }
+                case 401, 403: throw HubResponseError(L("查看权限不足，请检查连接设置中的令牌。", "Access denied. Check the viewer token in Settings."), statusCode: response.statusCode)
+                case 300...399: throw HubResponseError(L("地址发生重定向，请填写最终汇总端地址。", "The Hub redirected the request. Enter its final address."))
+                default: throw HubResponseError(L("汇总端返回 HTTP \(response.statusCode)。", "The Hub returned HTTP \(response.statusCode)."), statusCode: response.statusCode)
                 }
             }
             DispatchQueue.main.async { completion(result) }
@@ -386,9 +480,9 @@ private enum AppearanceMode: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .system: return "跟随系统"
-        case .light: return "浅色"
-        case .dark: return "深色"
+        case .system: return L("跟随系统", "System")
+        case .light: return L("浅色", "Light")
+        case .dark: return L("深色", "Dark")
         }
     }
 
@@ -408,8 +502,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     private var task: URLSessionDataTask?
     private var renameTask: URLSessionDataTask?
     private let consoleStore = ConsoleStore()
+    private let overviewLayout = OverviewLayout()
+    private let alertInbox = AlertInbox()
     private let tailSelection = TailSelectionStore()
     private var consoleWindow: NSWindow?
+    private var gettingStartedWindow: NSWindow?
     private var fetchingHistory = false
     private let redirectGuard = NoRedirects()
     private lazy var session: URLSession = {
@@ -438,7 +535,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     private var appearanceObservation: NSKeyValueObservation?
     private var dockIconResource: String?
     private let popover = NSPopover()
-    private let dashboard = DashboardController()
+    private lazy var dashboard = DashboardController(layout: overviewLayout)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = AppearanceMode.saved.appearance
@@ -460,11 +557,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         popover.behavior = .transient
         popover.contentSize = DashboardController.panelSize
-        popover.contentViewController = dashboard
-        dashboard.onRefresh = { [weak self] in self?.refresh() }
-        dashboard.onDashboard = { [weak self] in self?.openDashboard() }
-        dashboard.onSettings = { [weak self] in self?.showSettings() }
-        dashboard.onQuit = { [weak self] in self?.quit() }
+        configureDashboard()
         if let value = UserDefaults.standard.string(forKey: "hubURL") {
             do {
                 let url = try HubAddress.parse(value)
@@ -478,6 +571,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
                                                          name: NSWorkspace.didWakeNotification, object: nil)
         if !ProcessInfo.processInfo.arguments.contains("--menu-bar-only") { openDashboard() }
         if hubURL != nil { startPolling(); refresh() }
+    }
+
+    private func configureDashboard() {
+        popover.contentViewController = dashboard
+        dashboard.onResize = { [weak popover] size in popover?.contentSize = size }
+        dashboard.onRefresh = { [weak self] in self?.refresh() }
+        dashboard.onDashboard = { [weak self] in self?.openDashboard() }
+        dashboard.onSettings = { [weak self] in self?.showSettings() }
+        dashboard.onQuit = { [weak self] in self?.quit() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -495,29 +597,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             return menu
         }
         let app = submenu("LabHub")
-        app.addItem(withTitle: "关于 LabHub", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: L("关于 LabHub", "About LabHub"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
-        app.addItem(withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        app.addItem(withTitle: L("设置…", "Settings…"), action: #selector(showSettings), keyEquivalent: ",").target = self
         app.addItem(.separator())
-        app.addItem(withTitle: "隐藏 LabHub", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "退出 LabHub", action: #selector(quit), keyEquivalent: "q").target = self
+        app.addItem(withTitle: L("隐藏 LabHub", "Hide LabHub"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: L("退出 LabHub", "Quit LabHub"), action: #selector(quit), keyEquivalent: "q").target = self
 
-        let edit = submenu("编辑")
-        edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        let edit = submenu(L("编辑", "Edit"))
+        edit.addItem(withTitle: L("撤销", "Undo"), action: Selector(("undo:")), keyEquivalent: "z")
         edit.addItem(.separator())
-        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: L("剪切", "Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: L("复制", "Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: L("粘贴", "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: L("全选", "Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
 
-        let view = submenu("显示")
-        view.addItem(withTitle: "刷新设备", action: #selector(refresh), keyEquivalent: "r").target = self
-        let windows = submenu("窗口")
-        windows.addItem(withTitle: "完整控制台", action: #selector(openDashboard), keyEquivalent: "1").target = self
-        windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windows.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let view = submenu(L("显示", "View"))
+        view.addItem(withTitle: L("刷新设备", "Refresh Devices"), action: #selector(refresh), keyEquivalent: "r").target = self
+        let windows = submenu(L("窗口", "Window"))
+        windows.addItem(withTitle: L("完整控制台", "Open Console"), action: #selector(openDashboard), keyEquivalent: "1").target = self
+        windows.addItem(withTitle: L("最小化", "Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: L("关闭窗口", "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let help = submenu(L("帮助", "Help"))
+        help.addItem(withTitle: L("快速入门", "Getting Started"), action: #selector(showGettingStarted), keyEquivalent: "").target = self
         NSApp.mainMenu = bar
         NSApp.windowsMenu = windows
+        NSApp.helpMenu = help
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -571,6 +676,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         if popover.isShown { popover.performClose(nil) }
         else {
             updatePopover()
+            dashboard.showAll()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             NSApp.activate(ignoringOtherApps: true)
         }
@@ -578,7 +684,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
 
     private func updatePopover() {
         dashboard.render(fleet: fleet, stale: isStale, error: errorMessage, receivedAt: receivedAt,
-                         configured: hubURL != nil, refreshing: task != nil)
+                         configured: hubURL != nil, refreshing: task != nil, unreadAlerts: alertInbox.unread)
+    }
+
+    private func receive(_ fleet: Fleet, from url: URL) {
+        alertInbox.receive(fleet, from: url)
+        overviewLayout.receive(fleet, from: url)
+        self.fleet = fleet
+        receivedAt = Date()
+        errorMessage = nil
+    }
+
+    private func acknowledge(_ alert: DeviceAlert, revision: Int) {
+        guard revision == tailSelection.revision, alertInbox.acknowledge(alert) else { return }
+        updateStatus()
+        if popover.isShown { updatePopover() }
     }
 
     private var isStale: Bool {
@@ -587,8 +707,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
 
     private func updateStatus() {
+        let unread = alertInbox.unread
         consoleStore.update(fleet: fleet, stale: isStale, error: errorMessage, receivedAt: receivedAt,
-                            configured: hubURL != nil, refreshing: task != nil, connectionRevision: tailSelection.revision)
+                            configured: hubURL != nil, refreshing: task != nil, connectionRevision: tailSelection.revision,
+                            unreadAlerts: unread)
         guard let button = statusItem.button else { return }
         let symbol: String
         if hubURL == nil {
@@ -599,14 +721,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             symbol = "exclamationmark.icloud"; button.title = " —"
         } else if let fleet = fleet {
             let online = fleet.devices.filter { $0.status == "online" }.count
-            let alerts = fleet.devices.reduce(0) { $0 + $1.alerts.count }
-            symbol = alerts > 0 ? "exclamationmark.circle" : "server.rack"
-            button.title = fleet.demo ? " 演示 \(online)/\(fleet.devices.count)" : " \(online)/\(fleet.devices.count)"
+            symbol = unread.isEmpty ? "server.rack" : "exclamationmark.circle"
+            button.title = fleet.demo ? L(" 演示 \(online)/\(fleet.devices.count)", " Demo \(online)/\(fleet.devices.count)") : " \(online)/\(fleet.devices.count)"
         } else { symbol = "server.rack"; button.title = " …" }
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "LabHub 设备监控")
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: L("LabHub 设备监控", "LabHub device monitor"))
         button.image?.isTemplate = true
         button.imagePosition = .imageLeading
-        button.toolTip = errorMessage ?? (isStale ? "正在连接或数据已过期" : "LabHub · 点击查看各设备剩余存储")
+        button.toolTip = errorMessage ?? (isStale ? L("正在连接或数据已过期", "Connecting or waiting for fresh data") : unread.isEmpty ? L("LabHub · 查看设备状态", "LabHub · View device status") : L("LabHub · \(unread.count) 条未读提醒", "LabHub · \(unread.count) unread \(unread.count == 1 ? "alert" : "alerts")"))
     }
 
     private func info(_ title: String, into target: NSMenu? = nil) {
@@ -623,67 +744,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
 
     private func rebuildMenu() {
         menu.removeAllItems()
-        info(fleet?.demo == true ? "LabHub · 演示数据" : "LabHub · 我的设备")
-        if let error = errorMessage { info("连接异常：\(truncate(error, limit: 70))") }
-        else if isStale && hubURL != nil { info("等待刷新 · 当前数据不可视为实时状态") }
+        info(fleet?.demo == true ? L("LabHub · 演示数据", "LabHub · Demo data") : L("LabHub · 我的设备", "LabHub · My devices"))
+        if let error = errorMessage { info(L("连接异常：\(truncate(error, limit: 70))", "Connection error · \(truncate(error, limit: 70))")) }
+        else if isStale && hubURL != nil { info(L("等待刷新 · 当前数据不可视为实时状态", "Waiting for a fresh sample")) }
         if let date = receivedAt {
             let formatter = DateFormatter()
+            formatter.locale = AppLanguage.current.locale
             formatter.dateFormat = "HH:mm:ss"
-            info("上次成功刷新 \(formatter.string(from: date))\(isStale ? " · 已过期" : " · 每 15 秒刷新")")
+            info(L("上次成功刷新 \(formatter.string(from: date))\(isStale ? " · 已过期" : " · 每 15 秒刷新")", "Last updated \(formatter.string(from: date))\(isStale ? " · Stale" : " · Every 15 seconds")"))
         }
         menu.addItem(.separator())
         if let fleet = fleet, !fleet.devices.isEmpty {
             for device in fleet.devices {
-                let state = isStale ? "状态未知" : device.statusLabel
+                let state = isStale ? L("状态未知", "Status unknown") : device.statusLabel
                 let item = NSMenuItem(title: "\(truncate(device.name, limit: 40)) · \(state)", action: nil, keyEquivalent: "")
                 let details = NSMenu()
-                info("设备 ID：\(truncate(device.id, limit: 60))", into: details)
+                info(L("设备 ID：\(truncate(device.id, limit: 60))", "Device ID · \(truncate(device.id, limit: 60))"), into: details)
                 if let snapshot = device.snapshot {
-                    if isStale || device.status != "online" { info("以下为最近一次成功采集的数据", into: details) }
+                    if isStale || device.status != "online" { info(L("以下为最近一次成功采集的数据", "Last successful sample"), into: details) }
                     info("\(snapshot.os) · CPU \(percent(snapshot.cpuPercent))", into: details)
-                    info("开机时长：\(snapshot.uptimeText ?? "未提供")", into: details)
-                    info("内存：\(bytes(snapshot.memory.used)) / \(bytes(snapshot.memory.total))（\(percent(snapshot.memory.percent))）", into: details)
-                    for ip in snapshot.ips { info("IP：\(ip)", into: details) }
-                    if snapshot.gpus.isEmpty { info("显存：不可获取", into: details) }
+                    info(L("开机时长：\(snapshot.uptimeText ?? "未提供")", "Uptime · \(snapshot.uptimeText ?? "Unavailable")"), into: details)
+                    info(L("内存：\(bytes(snapshot.memory.used)) / \(bytes(snapshot.memory.total))（\(percent(snapshot.memory.percent))）", "Memory · \(bytes(snapshot.memory.used)) / \(bytes(snapshot.memory.total)) (\(percent(snapshot.memory.percent)))"), into: details)
+                    for ip in snapshot.ips { info(L("IP：\(ip)", "IP · \(ip)"), into: details) }
+                    if snapshot.gpus.isEmpty { info(L("显存：不可获取", "VRAM unavailable"), into: details) }
                     for gpu in snapshot.gpus {
-                        if gpu.memoryKind == "unified" { info("\(gpu.name)：统一内存，无独立显存", into: details) }
+                        if gpu.memoryKind == "unified" { info(L("\(gpu.name)：统一内存，无独立显存", "\(gpu.name) · Unified memory"), into: details) }
                         else if gpu.memoryTotal > 0 {
-                            let used = gpu.memoryUsedKnown ? bytes(gpu.memoryUsed) : "用量未知"
-                            info("\(truncate(gpu.name, limit: 32))：\(used) / \(bytes(gpu.memoryTotal)) 显存", into: details)
-                        } else { info("\(truncate(gpu.name, limit: 32))：显存不可获取", into: details) }
+                            let used = gpu.memoryUsedKnown ? bytes(gpu.memoryUsed) : L("用量未知", "Usage unknown")
+                            info(L("\(truncate(gpu.name, limit: 32))：\(used) / \(bytes(gpu.memoryTotal)) 显存", "\(truncate(gpu.name, limit: 32)) · \(used) / \(bytes(gpu.memoryTotal)) VRAM"), into: details)
+                        } else { info(L("\(truncate(gpu.name, limit: 32))：显存不可获取", "\(truncate(gpu.name, limit: 32)) · VRAM unavailable"), into: details) }
                     }
-                    if snapshot.disks.isEmpty { info("未获得磁盘数据", into: details) }
+                    if snapshot.disks.isEmpty { info(L("未获得磁盘数据", "No disk data"), into: details) }
                     for disk in snapshot.disks {
-                        info("\(truncate(disk.displayName, limit: 28))  可用 \(diskCapacity(disk.free)) / 总计 \(diskCapacity(disk.total))（已用 \(percent(disk.percent))）", into: details)
+                        info(L("\(truncate(disk.displayName, limit: 28))  可用 \(diskCapacity(disk.free)) / 总计 \(diskCapacity(disk.total))（已用 \(percent(disk.percent))）", "\(truncate(disk.displayName, limit: 28)) · \(diskCapacity(disk.free)) free of \(diskCapacity(disk.total)) (\(percent(disk.percent)) used)"), into: details)
                         details.items.last?.toolTip = disk.path
                     }
-                    if let disk = snapshot.disks.min(by: { $0.free < $1.free }) {
-                        item.title += " · 最少可用 \(diskCapacity(disk.free))"
+                    if let disk = snapshot.overviewDisk {
+                        item.title += L(" · 磁盘可用 \(diskCapacity(disk.free))", " · \(diskCapacity(disk.free)) disk free")
+                        item.toolTip = disk.overviewDescription
                     }
                     for warning in snapshot.warnings.prefix(5) {
-                        info("采集提示：\(truncate(warning, limit: 95))", into: details)
+                        info(L("采集提示：\(truncate(warning, limit: 95))", "Collector note · \(truncate(localizedCollectorMessage(warning), limit: 95))"), into: details)
                     }
                 } else {
-                    info("尚未收到这台设备的采集数据", into: details)
+                    info(L("尚未收到这台设备的采集数据", "No samples from this device yet"), into: details)
                     if let os = device.discoveredOS { info("\(device.discoveryLabel) · \(os)", into: details) }
                     for ip in device.discoveredIPs { info("\(device.discoveryLabel) · \(ip)", into: details) }
                 }
                 for alert in device.alerts {
-                    info("\(alert.level == "critical" ? "⚠" : "提示") \(truncate(alert.message, limit: 95))", into: details)
+                    let label = consoleStore.state.unreadAlerts.contains(alert.id) ? (alert.level == "critical" ? L("严重", "Critical") : L("提醒", "Warning")) : L("已读", "Read")
+                    info("\(label) · \(truncate(alert.displayMessage, limit: 95))", into: details)
                 }
-                if let date = device.lastSeen { info("最近收到数据：\(readableDate(date))", into: details) }
+                if let date = device.lastSeen { info(L("最近收到数据：\(readableDate(date))", "Last seen · \(readableDate(date))"), into: details) }
                 item.submenu = details
                 menu.addItem(item)
             }
-        } else if hubURL == nil { info("先设置你的汇总端地址") }
-        else { info(fleet == nil ? "尚未取得设备列表" : "尚无监控设备") }
+        } else if hubURL == nil { info(L("先设置你的汇总端地址", "Set your Hub address in Settings")) }
+        else { info(fleet == nil ? L("尚未取得设备列表", "Waiting for device list") : L("尚无监控设备", "No monitored devices")) }
         menu.addItem(.separator())
-        action(task == nil ? "立即刷新" : "正在刷新…", selector: #selector(refresh), key: "r")
+        action(task == nil ? L("立即刷新", "Refresh Now") : L("正在刷新…", "Refreshing…"), selector: #selector(refresh), key: "r")
         menu.items.last?.isEnabled = hubURL != nil && task == nil
-        action("完整控制台", selector: #selector(openDashboard), key: "o")
-        action("设置…", selector: #selector(showSettings), key: ",")
+        action(L("完整控制台", "Open Console"), selector: #selector(openDashboard), key: "o")
+        action(L("设置…", "Settings…"), selector: #selector(showSettings), key: ",")
         menu.addItem(.separator())
-        action("退出 LabHub", selector: #selector(quit), key: "q")
+        action(L("退出 LabHub", "Quit LabHub"), selector: #selector(quit), key: "q")
     }
 
     @objc private func refresh() {
@@ -695,9 +819,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             self.task = nil
             switch result {
             case .success(let fleet):
-                self.fleet = fleet
-                self.receivedAt = Date()
-                self.errorMessage = nil
+                self.receive(fleet, from: url)
             case .failure(let error):
                 self.errorMessage = error.localizedDescription
             }
@@ -710,7 +832,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
 
     private func renameDevice(_ target: DeviceNameTarget, change: DeviceNameChange, completion: @escaping (Result<Void, Error>) -> Void) {
         guard target.connectionRevision == tailSelection.revision, fleet?.canRename == true, let url = hubURL, renameTask == nil else {
-            completion(.failure(HubResponseError("当前连接无法修改名称，请重新打开设备详情。")))
+            completion(.failure(HubResponseError(L("当前连接无法修改名称，请重新打开设备详情。", "This connection can’t rename the device. Reopen device details."))))
             return
         }
         do {
@@ -719,7 +841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
                 self.renameTask = nil
                 do {
                     let updated = try result.get()
-                    guard updated.id == target.id else { throw HubResponseError("汇总端返回了其他设备的名称。") }
+                    guard updated.id == target.id else { throw HubResponseError(L("汇总端返回了其他设备的名称。", "The Hub returned a name for a different device.")) }
                     if let index = self.fleet?.devices.firstIndex(where: { $0.id == updated.id }) {
                         self.fleet?.devices[index].name = updated.name
                         self.fleet?.devices[index].customName = updated.customName
@@ -741,10 +863,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         if consoleWindow == nil {
             let controller = NSHostingController(rootView: ConsoleView(
                 store: consoleStore,
+                overviewLayout: overviewLayout,
                 tailSelection: tailSelection,
                 onRename: renameDevice,
+                onAcknowledge: acknowledge,
                 onRefresh: { [weak self] in self?.refresh() },
-                onSettings: { [weak self] in self?.showSettings() }
+                onSettings: { [weak self] in self?.showSettings() },
+                onGettingStarted: { [weak self] in self?.showGettingStarted() }
             ))
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 700),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -776,6 +901,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             }
             refresh()
         }
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "hubURL") == nil && !defaults.bool(forKey: "hasSeenGettingStarted") {
+            showGettingStarted()
+        }
+    }
+
+    @objc private func showGettingStarted() {
+        popover.performClose(nil)
+        if gettingStartedWindow == nil {
+            let view = GettingStartedView(openSettings: { [weak self] in
+                self?.gettingStartedWindow?.close()
+                self?.showSettings()
+            }, dismiss: { [weak self] in self?.gettingStartedWindow?.close() })
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.title = L("快速入门", "Getting Started")
+            window.styleMask = [.titled, .closable, .resizable]
+            window.identifier = NSUserInterfaceItemIdentifier("LabHubGettingStarted")
+            window.setAccessibilityIdentifier("LabHubGettingStarted")
+            window.tabbingMode = .disallowed
+            window.isReleasedWhenClosed = false
+            window.contentMinSize = NSSize(width: 540, height: 440)
+            window.setContentSize(NSSize(width: 620, height: 530))
+            window.center()
+            gettingStartedWindow = window
+        }
+        gettingStartedWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        UserDefaults.standard.set(true, forKey: "hasSeenGettingStarted")
     }
 
     @objc private func quit() { NSApp.terminate(nil) }
@@ -784,10 +937,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         popover.performClose(nil)
         if settings == nil { makeSettingsWindow() }
         if settings?.isVisible != true {
-            urlField.stringValue = hubURL?.absoluteString ?? UserDefaults.standard.string(forKey: "hubURL") ?? "http://localhost:7331"
+            urlField.stringValue = hubURL?.absoluteString ?? UserDefaults.standard.string(forKey: "hubURL") ?? "http://127.0.0.1:7331"
             tokenField.stringValue = token
             userEditedToken = false
-            settingsMessage.stringValue = errorMessage ?? "查看令牌存入 macOS 钥匙串。"
+            settingsMessage.stringValue = errorMessage ?? L("查看令牌存入 macOS 钥匙串。", "The viewer token is stored in your macOS Keychain.")
             settings?.center()
         }
         settings?.makeKeyAndOrderFront(nil)
@@ -795,12 +948,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
 
     private func makeSettingsWindow() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 455),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 510),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "设置"
         window.isReleasedWhenClosed = false
         window.delegate = self
         settings = window
+        buildSettingsContent(in: window)
+    }
+
+    private func buildSettingsContent(in window: NSWindow) {
+        window.title = L("设置", "Settings")
+        window.contentView = NSView()
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -820,32 +978,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         let picker = NSSegmentedControl(labels: AppearanceMode.allCases.map(\.title), trackingMode: .selectOne,
                                         target: self, action: #selector(changeAppearance(_:)))
         picker.selectedSegment = AppearanceMode.allCases.firstIndex(of: .saved) ?? 0
-        picker.setAccessibilityLabel("外观")
+        picker.setAccessibilityLabel(L("外观", "Appearance"))
         picker.setAccessibilityIdentifier("settings.appearance")
-        let appearanceRow = NSStackView(views: [label("外观", size: 15, bold: true), picker])
+        let appearanceRow = NSStackView(views: [label(L("外观", "Appearance"), size: 15, bold: true), picker])
         appearanceRow.spacing = 18
         stack.addArrangedSubview(appearanceRow)
+        let language = NSSegmentedControl(labels: AppLanguage.allCases.map(\.title), trackingMode: .selectOne,
+                                          target: self, action: #selector(changeLanguage(_:)))
+        language.selectedSegment = AppLanguage.allCases.firstIndex(of: .current) ?? 0
+        language.setAccessibilityLabel(L("语言", "Language"))
+        language.setAccessibilityIdentifier("settings.language")
+        let languageRow = NSStackView(views: [label(L("语言", "Language"), size: 15, bold: true), language])
+        languageRow.spacing = 18
+        stack.addArrangedSubview(languageRow)
         let separator = NSBox()
         separator.boxType = .separator
         stack.addArrangedSubview(separator)
         separator.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        stack.addArrangedSubview(label("汇总端连接", size: 15, bold: true))
-        stack.addArrangedSubview(label("输入汇总端地址和查看令牌，即可查看设备状态。"))
-        stack.addArrangedSubview(label("汇总端地址", bold: true))
+        stack.addArrangedSubview(label(L("汇总端连接", "Hub Connection"), size: 15, bold: true))
+        stack.addArrangedSubview(label(L("输入汇总端地址和查看令牌，即可查看设备状态。", "Enter the Hub address and viewer token to monitor your devices.")))
+        stack.addArrangedSubview(label(L("汇总端地址", "Hub address"), bold: true))
         urlField = NSTextField(string: "")
         urlField.placeholderString = "http://100.80.10.20:7331"
-        urlField.setAccessibilityLabel("汇总端地址")
+        urlField.setAccessibilityLabel(L("汇总端地址", "Hub address"))
         urlField.delegate = self
         stack.addArrangedSubview(urlField)
         urlField.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        stack.addArrangedSubview(label("查看令牌（viewer_token）", bold: true))
+        stack.addArrangedSubview(label(L("查看令牌（viewer_token）", "Viewer token (viewer_token)"), bold: true))
         tokenField = NSSecureTextField(string: "")
-        tokenField.placeholderString = "从 hub.json 获取；演示模式可留空"
-        tokenField.setAccessibilityLabel("查看令牌")
+        tokenField.placeholderString = L("从 hub.json 获取；演示模式可留空", "From hub.json. Optional in demo mode.")
+        tokenField.setAccessibilityLabel(L("查看令牌", "Viewer token"))
         tokenField.delegate = self
         stack.addArrangedSubview(tokenField)
         tokenField.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        let note = label("可填写本机或 Tailscale 私网地址。公网连接需使用 HTTPS。")
+        let note = label(L("可填写本机或 Tailscale 私网地址。公网连接需使用 HTTPS。", "Use a local or Tailscale address. Public connections require HTTPS."))
         note.textColor = .secondaryLabelColor
         stack.addArrangedSubview(note)
         note.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -853,10 +1019,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         settingsMessage.textColor = .secondaryLabelColor
         stack.addArrangedSubview(settingsMessage)
         settingsMessage.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        saveButton = NSButton(title: "保存并连接", target: self, action: #selector(saveSettings))
+        saveButton = NSButton(title: L("保存并连接", "Save and Connect"), target: self, action: #selector(saveSettings))
         saveButton.bezelStyle = .rounded
         saveButton.keyEquivalent = "\r"
-        stack.addArrangedSubview(saveButton)
+        let guideButton = NSButton(title: L("快速入门", "Getting Started"), target: self, action: #selector(showGettingStarted))
+        guideButton.bezelStyle = .rounded
+        guideButton.setAccessibilityIdentifier("settings.gettingStarted")
+        stack.addArrangedSubview(NSStackView(views: [saveButton, guideButton]))
+    }
+
+    @objc private func changeLanguage(_ sender: NSSegmentedControl) {
+        guard let window = settings, AppLanguage.allCases.indices.contains(sender.selectedSegment) else { return }
+        let language = AppLanguage.allCases[sender.selectedSegment]
+        guard language != .current else { return }
+        let draftURL = urlField.stringValue
+        let draftToken = tokenField.stringValue
+        UserDefaults.standard.set(language.rawValue, forKey: AppLanguage.preferenceKey)
+        buildSettingsContent(in: window)
+        urlField.stringValue = draftURL
+        tokenField.stringValue = draftToken
+        let checking = settingsCheck != nil
+        setChecking(checking)
+        settingsMessage.stringValue = checking
+            ? L("正在验证汇总端地址与查看令牌…", "Checking the Hub address and viewer token…")
+            : L("查看令牌存入 macOS 钥匙串。", "The viewer token is stored in your macOS Keychain.")
+        installMainMenu()
+        gettingStartedWindow?.title = L("快速入门", "Getting Started")
+        dashboard = DashboardController(layout: overviewLayout)
+        configureDashboard()
+        updateStatus()
     }
 
     @objc private func changeAppearance(_ sender: NSSegmentedControl) {
@@ -887,7 +1078,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         urlField.isEnabled = !checking
         tokenField.isEnabled = !checking
         saveButton.isEnabled = !checking
-        saveButton.title = checking ? "正在连接…" : "保存并连接"
+        saveButton.title = checking ? L("正在连接…", "Connecting…") : L("保存并连接", "Save and Connect")
     }
 
     @objc private func saveSettings() {
@@ -899,11 +1090,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             let oldPrefill = !userEditedToken && url != hubURL && enteredToken == token
             let newToken = oldPrefill ? "" : enteredToken
             guard !newToken.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
-                settingsMessage.stringValue = "查看令牌不能包含控制字符。"; return
+                settingsMessage.stringValue = L("查看令牌不能包含控制字符。", "The viewer token contains a control character."); return
             }
             let revision = settingsRevision
             setChecking(true)
-            settingsMessage.stringValue = "正在验证汇总端地址与查看令牌…"
+            settingsMessage.stringValue = L("正在验证汇总端地址与查看令牌…", "Checking the Hub address and viewer token…")
             settingsCheck = HubClient.fetch(from: url, token: newToken, session: session, includeHistory: consoleWindow?.isVisible == true) { [weak self] result in
                 guard let self = self, self.settingsRevision == revision else { return }
                 self.settingsCheck = nil
@@ -919,9 +1110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
                     self.hubURL = url
                     self.token = newToken
                     self.tailSelection.connect(to: url, token: newToken, session: self.session)
-                    self.fleet = verified
-                    self.receivedAt = Date()
-                    self.errorMessage = nil
+                    self.receive(verified, from: url)
                     UserDefaults.standard.set(url.absoluteString, forKey: "hubURL")
                     self.updateStatus()
                     if self.popover.isShown { self.updatePopover() }
@@ -951,6 +1140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         if date == nil { parser.formatOptions = [.withInternetDateTime]; date = parser.date(from: value) }
         guard let date = date else { return truncate(value, limit: 40) }
         let formatter = DateFormatter()
+        formatter.locale = AppLanguage.current.locale
         formatter.dateStyle = .short
         formatter.timeStyle = .medium
         return formatter.string(from: date)
